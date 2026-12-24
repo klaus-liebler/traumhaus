@@ -36,10 +36,10 @@ npm run deploy:trocken   # bauen und nur anzeigen, was hochgeladen/ausgeführt w
 - **Katalog** (`src/catalog.ts`, `src/textures.ts`): Böden, Wandbeläge, Decken, Wohnzimmer, Schlafzimmer, Küche, Bad, Kinderzimmer, Elektrogeräte, Deko, Garten – alles prozedural modelliert, mit Farbvarianten.
 - **Einrichten**: Drag & Drop aus dem Katalog (Maus und Touch), Gegenstände direkt ziehen oder per Gizmo verschieben/drehen. Dinge lassen sich auf Tische/Schränke stellen und wandern mit. Wandobjekte (Bild, Spiegel, Uhr, Vorhang …) rasten an Wänden ein, Lampen an der Decke.
 - **Farbe & Muster**: „Farbe“ am ausgewählten Gegenstand öffnet Farbfelder, einen freien Farbwähler und Muster (Streifen, Karo, Punkte, Zickzack, Herzen, Sterne, Blumen). Muster landen auf allen Teilen, die die Möbelfarbe tragen (`src/patterns.ts`).
-- **Fußballstadion**: Spielfeld mit Toren und Flutlicht; oben Haupt- und Gegentribüne (offene Brüstung zum Feld) für Sitzblöcke 10×10, 5×5, Sitzreihen und Einzelsitze; unten Umkleiden, Duschen & WC, Spieler-Lounges.
+- **Fußballstadion**: Spielfeld mit Toren und Flutlicht; oben Haupt- und Gegentribüne, fest bestuhlt mit je 16 Reihen à 56 Sitzen (`src/stands.ts`). Der Sitzpinsel („Sitze bemalen“, vier Größen, Füllen, Zurück) färbt die Sitze beim Drüberfahren um, so entstehen Schriften und Logos. Unten Umkleiden, Duschen & WC, Spieler-Lounges.
 - **Kollision**: Wände sperren die Bewegung (Gegenstand wird herausgeschoben bzw. bleibt stehen), Überschneidungen mit anderen Gegenständen leuchten rot. L-förmige Möbel (Ecksofas, Eckschreibtisch) bestehen aus zwei Teilboxen, die freie Ecke lässt sich also zustellen und betreten.
 - **Ansicht**: Wände niedrig (Schnittansicht), Dach ein/aus, Etagen ausblenden.
-- **Speichern**: automatisch pro Haus im `localStorage`.
+- **Speichern**: automatisch pro Haus im `localStorage`. „Sichern“ lädt den Arbeitsstand zusätzlich als JSON-Datei herunter, „Öffnen“ liest sie wieder ein (`src/savefile.ts`, mit Prüfung und Rückfrage vor dem Ersetzen).
 - **Märchenschloss** mit Türmen, Zinnen, Erkern und Tor.
 - **Zusatzmöbel**: 116 Modelle aus dem Furniture Kit von Kenney (CC0, www.kenney.nl), Quelle in `assets-src/kenney/`, gebündelt mit `npm run models`.
 - **Babyschaukel und Wal-Rutsche**: „Balançoire et toboggan Playmobil“ von LaWouattebete (Cults3D), Lizenz CC BY. Die Druckteile (STL) liegen in `assets-src/cults-schaukel/` und werden in `src/cults.ts` zusammengesetzt.
@@ -52,7 +52,9 @@ npm run deploy:trocken   # bauen und nur anzeigen, was hochgeladen/ausgeführt w
 | `src/editor.ts` | three.js-Szene, Kameras, Platzieren, Gizmo, Kollision, Laufen, Speichern |
 | `src/houseBuilder.ts` | erzeugt Hausgeometrie, Kollider, Bodenhöhe (Treppen) |
 | `src/houses.ts` | Hausdefinitionen |
+| `src/stands.ts` | Stadiontribünen mit einzeln färbbaren Sitzen |
 | `src/catalog.ts` | Möbel- und Deko-Modelle |
 | `src/textures.ts` | prozedurale Boden-/Wand-/Deckentexturen |
+| `src/savefile.ts` | Arbeitsstand als Datei sichern und öffnen |
 | `src/figure.ts` | Spielfigur |
 | `src/collision.ts` | Rechteck-Kollision (SAT) |

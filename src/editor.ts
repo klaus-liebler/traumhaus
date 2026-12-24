@@ -8,6 +8,8 @@ import { coveringById, type Covering } from './textures';
 import { overlap, pointInRect, type Rect } from './collision';
 import { Figure } from './figure';
 import { buildStyled } from './patterns';
+import type { SaveState } from './savefile';
+import { packColors, unpackColors, type Stand } from './stands';
 
 export type Mode = 'drone' | 'ego' | 'third';
 export type Entry = { kind: 'item'; def: ItemDef } | { kind: 'cover'; cov: Covering };
@@ -34,11 +36,6 @@ interface Hit {
   matIndex: number;
 }
 
-interface SaveState {
-  covers: Record<string, string>;
-  items: { t: string; c?: number; col?: number; pat?: string; p: [number, number, number]; r: number }[];
-}
-
 const STORE = 'traumhaus:';
 const levelOfY = (y: number) => Math.max(0, Math.floor((y + 0.25) / H));
 
@@ -58,6 +55,11 @@ export class Editor extends EventTarget {
   autoTour = false;
   gizmoMode: 'translate' | 'rotate' = 'translate';
   covers: Record<string, string> = {};
+
+  /** Sitzpinsel: ist er aktiv, färbt Ziehen über die Tribüne die Sitze um */
+  brush = { on: false, color: 0xf7f4ee, size: 1 };
+  private stroke: { x: number; y: number } | null = null;
+  private seatUndo: Record<string, number[]>[] = [];
 
   private figure = new Figure();
   fig = { x: 0, y: 0, z: 0, yaw: 0, pitch: -0.12, camPitch: -0.35 };
@@ -119,6 +121,7 @@ export class Editor extends EventTarget {
     r.domElement.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    window.addEventListener('pointercancel', (e) => (this.stroke || this.drag) && this.onPointerUp(e));
 
     this.orbit = new OrbitControls(this.camera, r.domElement);
     this.orbit.enableDamping = true;
@@ -143,7 +146,9 @@ export class Editor extends EventTarget {
   private sun: THREE.DirectionalLight;
 
   // ================= Haus =================
-  loadHouse(def: HouseDef) {
+  /** Lädt ein Haus mit dem im Browser gespeicherten Stand – oder mit `state` aus einer Datei */
+  loadHouse(def: HouseDef, state?: SaveState) {
+    clearTimeout(this.saveTimer);
     this.select(null);
     for (const it of this.items) this.disposeItem(it);
     this.items = [];
@@ -157,6 +162,9 @@ export class Editor extends EventTarget {
     const h = (this.house = buildHouse(def));
     this.scene.add(h.group);
     this.covers = {};
+    this.brush.on = false;
+    this.stroke = null;
+    this.seatUndo = [];
     this.activeTop = h.levels - 1;
     this.roofOn = false;
     this.lowWalls = false;
@@ -165,7 +173,7 @@ export class Editor extends EventTarget {
     this.sun.position.copy(h.center).add(new THREE.Vector3(14, 22, 12));
 
     // Gespeicherten Stand laden
-    const st = this.readSave(def.id);
+    const st = state ?? this.readSave(def.id);
     if (st) {
       for (const [k, v] of Object.entries(st.covers)) {
         const c = coveringById(v);
@@ -177,10 +185,14 @@ export class Editor extends EventTarget {
       for (const s of st.items) {
         const d = itemById(s.t);
         if (!d) continue;
+        const surface = this.standSurface(s.p[0], s.p[2], s.p[1]);
+        if (surface !== null && d.seat) continue; // früher selbst aufgestellte Sitze: jetzt fest eingebaut
         const it = this.createItem(d, s.col ?? d.colors[(s.c ?? 0) % d.colors.length], s.pat);
         it.position.set(...s.p);
+        if (surface !== null && d.placement !== 'ceiling') it.position.y = Math.max(s.p[1], surface - it.userData.local.y0);
         it.rotation.y = s.r;
       }
+      for (const sd of h.stands) unpackColors(st.seats?.[sd.id] ?? []).slice(0, sd.colors.length).forEach((c, i) => sd.paint(i, c));
       this.updateOverlaps();
     }
 
@@ -196,6 +208,7 @@ export class Editor extends EventTarget {
     this.droneView.target.set(c.x, 1, c.z);
     this.droneView.pos.set(c.x + dist * 0.45, dist * 0.85, c.z + dist * 0.85);
     this.setMode('drone');
+    if (state) this.save();
     this.emit('change');
   }
 
@@ -217,10 +230,12 @@ export class Editor extends EventTarget {
     this.saveTimer = window.setTimeout(() => this.save(), 400);
   }
 
-  save() {
-    if (!this.house) return;
-    const st: SaveState = {
+  /** Aktueller Arbeitsstand */
+  snapshot(): SaveState | null {
+    if (!this.house) return null;
+    return {
       covers: this.covers,
+      ...(this.house.stands.length ? { seats: this.seatState(packColors) } : {}),
       items: this.items.map((i) => ({
         t: i.userData.def.id,
         col: i.userData.color,
@@ -229,6 +244,11 @@ export class Editor extends EventTarget {
         r: +i.rotation.y.toFixed(4),
       })),
     };
+  }
+
+  save() {
+    const st = this.snapshot();
+    if (!st || !this.house) return;
     try {
       localStorage.setItem(STORE + this.house.def.id, JSON.stringify(st));
     } catch {
@@ -243,6 +263,8 @@ export class Editor extends EventTarget {
     this.items = [];
     for (const k of Object.keys(this.covers)) this.house.applyCovering(k, null);
     this.covers = {};
+    for (const sd of this.house.stands) sd.colors.forEach((_, i) => sd.paint(i, sd.defaultColor));
+    this.seatUndo = [];
     this.save();
     this.emit('change');
   }
@@ -308,7 +330,7 @@ export class Editor extends EventTarget {
   }
 
   private levelOf(it: THREE.Object3D) {
-    return levelOfY(it.position.y);
+    return Math.min(levelOfY(it.position.y), (this.house?.levels ?? 1) - 1);
   }
 
   // ================= Gegenstände =================
@@ -586,6 +608,93 @@ export class Editor extends EventTarget {
     this.emit('change');
   }
 
+  // ================= Sitzpinsel =================
+  setBrush(b: Partial<Editor['brush']>) {
+    Object.assign(this.brush, b);
+    if (this.brush.on) this.select(null);
+    this.renderer.domElement.style.cursor = this.brush.on ? 'crosshair' : '';
+    this.emit('change');
+  }
+
+  get canUndoSeats() {
+    return this.seatUndo.length > 0;
+  }
+
+  private seatState(map: (c: number[]) => number[]) {
+    return Object.fromEntries(this.house!.stands.map((s) => [s.id, map(s.colors)]));
+  }
+
+  private rememberSeats() {
+    this.seatUndo.push(this.seatState((c) => [...c]));
+    if (this.seatUndo.length > 30) this.seatUndo.shift();
+  }
+
+  undoSeats() {
+    const st = this.seatUndo.pop();
+    if (!st || !this.house) return;
+    for (const s of this.house.stands) st[s.id].forEach((c, i) => s.paint(i, c));
+    this.scheduleSave();
+    this.emit('change');
+  }
+
+  /** Eine ganze Tribüne in der Pinselfarbe einfärben */
+  fillStand(id: string) {
+    const s = this.house?.stands.find((q) => q.id === id);
+    if (!s) return;
+    this.rememberSeats();
+    s.colors.forEach((_, i) => s.paint(i, this.brush.color));
+    this.scheduleSave();
+    this.emit('change');
+  }
+
+  private seatUnder(x: number, y: number): { stand: Stand; col: number; row: number } | null {
+    const h = this.house;
+    if (!h?.stands.length) return null;
+    this.ray.setFromCamera(this.ndc(x, y), this.camera);
+    const targets: THREE.Object3D[] = [...h.stands.map((s) => s.seats), ...h.floors, ...h.walls, ...h.roof.children];
+    for (const it of this.items) it.userData.model.traverse((o) => (o as THREE.Mesh).isMesh && targets.push(o));
+    for (const hit of this.ray.intersectObjects(targets, false)) {
+      const ud = hit.object.userData;
+      if (!this.shown(hit.object)) continue;
+      if (ud.kind === 'wall' && this.lowWalls && hit.point.y > ud.level * H + 1.15) continue;
+      for (const stand of h.stands) {
+        if (hit.object === stand.seats) return { stand, col: hit.instanceId! % stand.cols, row: Math.floor(hit.instanceId! / stand.cols) };
+        // Lücken zwischen den Schalen zählen zum Sitz, der dort steht
+        const c = hit.object === stand.terrace ? stand.seatAt(hit.point.x, hit.point.z) : null;
+        if (c) return { stand, ...c };
+      }
+      return null;
+    }
+    return null;
+  }
+
+  private paintAt(x: number, y: number) {
+    const s = this.seatUnder(x, y);
+    if (!s) return;
+    const n = this.brush.size, o = Math.floor((n - 1) / 2);
+    for (let r = s.row - o; r < s.row - o + n; r++)
+      for (let c = s.col - o; c < s.col - o + n; c++)
+        if (r >= 0 && r < s.stand.rows && c >= 0 && c < s.stand.cols) s.stand.paint(r * s.stand.cols + c, this.brush.color);
+  }
+
+  /** Malt vom letzten Punkt bis hierher, damit schnelle Bewegungen keine Lücken lassen */
+  private strokeTo(x: number, y: number) {
+    const a = this.stroke!;
+    const n = Math.max(1, Math.ceil(Math.hypot(x - a.x, y - a.y) / 4));
+    for (let i = 1; i <= n; i++) this.paintAt(a.x + ((x - a.x) * i) / n, a.y + ((y - a.y) * i) / n);
+    this.stroke = { x, y };
+  }
+
+  /** Stufenhöhe der Tribüne an (x,z), sofern `y` auf Tribünenhöhe liegt */
+  private standSurface(x: number, z: number, y: number): number | null {
+    if (y < H - 0.3) return null;
+    for (const s of this.house?.stands ?? []) {
+      const v = s.surfaceY(x, z);
+      if (v !== null) return v;
+    }
+    return null;
+  }
+
   // ================= Raycasting =================
   private ndc(x: number, y: number) {
     const r = this.renderer.domElement.getBoundingClientRect();
@@ -646,6 +755,10 @@ export class Editor extends EventTarget {
     if (!hit) return false;
     const lvl = levelOfY(hit.point.y + (hit.kind === 'ceil' ? -1 : 0));
     if (def.placement === 'wall') return this.placeOnWall(it, hit);
+    if (this.standSurface(hit.point.x + (offset?.x ?? 0), hit.point.z + (offset?.z ?? 0), hit.point.y) !== null) {
+      this.hint('Auf der Tribüne stehen schon Sitze – bemale sie mit dem Pinsel!');
+      return false;
+    }
     if (def.placement === 'ceiling') {
       const room = this.house!.roomAt(hit.point.x, hit.point.z, lvl);
       if (!room) {
@@ -818,6 +931,7 @@ export class Editor extends EventTarget {
     // Punkt etwas in Blickrichtung zurückversetzen, damit Wandtreffer im richtigen Zimmer landen
     const p = hit.point.clone().addScaledVector(hit.normal, 0.2);
     const room = h.roomAt(p.x, p.z, lvl);
+    if (c.surface === 'ceil' && room && h.stands.some((s) => s.id === room.id)) return; // oben offen
     if (!room) return c.surface === 'wall' && hit.kind === 'ground' ? undefined : undefined;
     return (c.surface === 'floor' ? 'floor:' : c.surface === 'wall' ? 'wall:' : 'ceil:') + room.id;
   }
@@ -825,8 +939,30 @@ export class Editor extends EventTarget {
   // ================= Zeiger =================
   private onPointerDown(e: PointerEvent) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.replaying) return;
+    if (e.pointerType === 'touch') {
+      if (e.isPrimary) {
+        this.firstTouch = e;
+        this.lastTouch = { x: e.clientX, y: e.clientY };
+      }
+      else {
+        // Der zweite Finger gehört immer der Kamera
+        if (this.stroke || this.drag || this.gizmo.dragging) this.touchToCamera();
+        return;
+      }
+    }
     if (this.gizmo.dragging) return;
-    const hit = this.hitScene(e.clientX, e.clientY);
+    if (this.brush.on && !this.stroke && this.seatUnder(e.clientX, e.clientY)) {
+      // Auf den Sitzen wird gemalt, überall sonst bewegt Ziehen weiter die Kamera
+      this.orbit.enabled = false;
+      this.rememberSeats();
+      this.stroke = { x: e.clientX, y: e.clientY };
+      this.strokeId = e.pointerId;
+      this.paintAt(e.clientX, e.clientY);
+      return;
+    }
+    if (this.stroke) return;
+    const hit = this.brush.on ? null : this.hitScene(e.clientX, e.clientY);
     if (hit?.item && hit.item !== this.preview?.obj) {
       const it = hit.item;
       this.select(it);
@@ -834,11 +970,46 @@ export class Editor extends EventTarget {
       const offset = it.position.clone().sub(hit.point);
       offset.y = 0;
       this.drag = { item: it, offset, started: false, sx: e.clientX, sy: e.clientY, stack: this.stackOn(it), last: it.position.clone() };
+      this.gizmo.enabled = false; // ein zweiter Finger soll nicht die Pfeile greifen
       this.lastValid.pos.copy(it.position);
       this.lastValid.rot = it.rotation.y;
       return;
     }
     this.down = { x: e.clientX, y: e.clientY, moved: false, look: this.mode !== 'drone' };
+  }
+
+  private strokeId = -1;
+  private firstTouch: PointerEvent | null = null;
+  private replaying = false;
+  private lastTouch = { x: 0, y: 0 };
+
+  /** Zweiter Finger während Malen oder Möbelziehen: abbrechen und beide Finger der Kamera geben (Zoom/Verschieben) */
+  private touchToCamera() {
+    const f = this.firstTouch;
+    if (this.stroke) {
+      this.stroke = null;
+      this.undoSeats();
+    }
+    if (this.drag) {
+      const started = this.drag.started;
+      this.drag = null;
+      if (started) this.afterChange();
+    }
+    if (this.gizmo.dragging) {
+      this.gizmo.dragging = false;
+      this.gizmo.axis = null;
+    }
+    this.gizmo.enabled = true;
+    this.orbit.enabled = this.mode === 'drone';
+    if (!f || !this.orbit.enabled) return;
+    // OrbitControls hat den ersten Finger nicht gesehen – nachreichen
+    this.replaying = true;
+    this.gizmo.enabled = false;
+    this.renderer.domElement.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerId: f.pointerId, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: this.lastTouch.x, clientY: this.lastTouch.y }),
+    );
+    this.gizmo.enabled = true;
+    this.replaying = false;
   }
 
   private stackOn(it: Item): Item[] {
@@ -848,6 +1019,13 @@ export class Editor extends EventTarget {
   }
 
   private onPointerMove(e: PointerEvent) {
+    if (e.isPrimary) this.lastTouch = { x: e.clientX, y: e.clientY };
+    if (this.stroke) {
+      if (e.pointerId !== this.strokeId) return;
+      for (const p of e.getCoalescedEvents?.() ?? []) this.strokeTo(p.clientX, p.clientY);
+      this.strokeTo(e.clientX, e.clientY);
+      return;
+    }
     const d = this.drag;
     if (d) {
       if (!d.started && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
@@ -881,16 +1059,29 @@ export class Editor extends EventTarget {
   }
 
   private onPointerUp(e: PointerEvent) {
+    if (this.stroke) {
+      if (e.pointerId !== this.strokeId) return;
+      this.stroke = null;
+      this.orbit.enabled = this.mode === 'drone';
+      this.scheduleSave();
+      this.emit('change');
+      return;
+    }
     if (this.drag) {
       const d = this.drag;
       this.drag = null;
+      this.gizmo.enabled = true;
       this.orbit.enabled = this.mode === 'drone';
       if (d.started) this.afterChange();
       return;
     }
     const dn = this.down;
     this.down = null;
-    if (dn && !dn.moved && e.target === this.renderer.domElement && !this.gizmo.dragging) this.select(null);
+    if (dn && !dn.moved && e.target === this.renderer.domElement && !this.gizmo.dragging) {
+      this.select(null);
+      // Klick auf einen Sitz holt den Pinsel hervor
+      if (!this.brush.on && this.seatUnder(e.clientX, e.clientY)) this.setBrush({ on: true });
+    }
   }
 
   private onGizmoDragging(on: boolean) {
@@ -914,6 +1105,11 @@ export class Editor extends EventTarget {
     if (this.gizmoMode === 'translate' && def.placement === 'floor') {
       const ex = new Set<THREE.Object3D>([it, ...this.gizmoStack.map((s) => s.item)]);
       it.position.y = this.supportY(it.position.x, it.position.z, it.position.y + 0.5, ex);
+      const from = this.lastValid.pos;
+      if (this.standSurface(it.position.x, it.position.z, it.position.y) !== null && this.standSurface(from.x, from.z, from.y) === null) {
+        it.position.copy(from);
+        this.hint('Auf der Tribüne stehen schon Sitze – bemale sie mit dem Pinsel!');
+      }
     }
     if (def.placement === 'wall') {
       const l = it.userData.local, lvl = levelOfY(this.lastValid.pos.y);
@@ -953,7 +1149,14 @@ export class Editor extends EventTarget {
     if (!down) return;
     if ((e.code === 'Delete' || e.code === 'Backspace') && this.selected) this.deleteSelected();
     if (e.code === 'KeyR' && this.selected && this.mode === 'drone') this.rotateSelected(90);
-    if (e.code === 'Escape') this.select(null);
+    if (e.code === 'Escape') {
+      this.select(null);
+      if (this.brush.on) this.setBrush({ on: false });
+    }
+    if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey) && this.brush.on) {
+      e.preventDefault();
+      this.undoSeats();
+    }
   }
 
   setVirtualKey(k: keyof Editor['vkeys'], on: boolean) {

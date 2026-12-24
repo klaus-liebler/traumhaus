@@ -56,7 +56,7 @@ export function renderHouseThumbs(defs: HouseDef[]): Map<string, string> {
   const cam = new THREE.PerspectiveCamera(35, 1.5, 0.1, 200);
   for (const d of defs) {
     const h = buildHouse(d);
-    h.roof.visible = true;
+    h.roof.visible = !h.stands.length; // das Dach würde die Tribünen verdecken
     scene.add(h.group);
     const c = h.center;
     const s = Math.max(h.size.x, h.size.z);

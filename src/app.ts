@@ -6,6 +6,7 @@ import { COVERINGS, coveringThumb } from './textures';
 import { renderHouseThumbs, renderItemThumbs } from './thumbs';
 import { loadKenney } from './kenney';
 import { loadCults, CULTS_CREDIT } from './cults';
+import { parseFile, toFile, type SaveState } from './savefile';
 import { PATTERNS, SWATCHES, hexStr, isTintable, patternThumb } from './patterns';
 
 export class PmApp extends LitElement {
@@ -19,6 +20,7 @@ export class PmApp extends LitElement {
     confirmClear: { state: true },
     ready: { state: true },
     styleOpen: { state: true },
+    pending: { state: true },
   };
 
   declare screen: 'select' | 'edit';
@@ -30,6 +32,8 @@ export class PmApp extends LitElement {
   declare confirmClear: boolean;
   declare ready: boolean;
   declare styleOpen: boolean;
+  /** geöffnete Datei, die auf Bestätigung wartet */
+  declare pending: { house: HouseDef; state: SaveState } | null;
 
   private editor!: Editor;
   private house: HouseDef | null = null;
@@ -50,6 +54,7 @@ export class PmApp extends LitElement {
     this.confirmClear = false;
     this.ready = false;
     this.styleOpen = false;
+    this.pending = null;
     for (const c of COVERINGS) this.coverThumbs.set(c.id, coveringThumb(c));
     this.houseThumbs = renderHouseThumbs(HOUSES);
     window.addEventListener('pointermove', (e) => this.onDragMove(e));
@@ -90,11 +95,49 @@ export class PmApp extends LitElement {
     }
   }
 
-  private open(h: HouseDef) {
+  // ---------- Sicherungsdatei ----------
+  private saveFile() {
+    const st = this.editor.snapshot();
+    if (!st || !this.house) return;
+    const f = toFile(this.house, st);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f.blob);
+    a.download = f.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    this.toast('Als Datei gesichert!');
+  }
+
+  private pickFile() {
+    (this.renderRoot.querySelector('#file') as HTMLInputElement).click();
+  }
+
+  private async onFile(e: Event) {
+    const inp = e.target as HTMLInputElement;
+    const file = inp.files?.[0];
+    if (!file) return;
+    try {
+      const data = parseFile(await file.text());
+      if (this.screen === 'edit') this.editor.save();
+      if (this.editor.hasSave(data.house.id)) this.pending = data;
+      else this.openFile(data);
+    } catch (err) {
+      this.toast((err as Error).message);
+    }
+    inp.value = ''; // dieselbe Datei darf noch einmal gewählt werden
+  }
+
+  private openFile(d: { house: HouseDef; state: SaveState }) {
+    this.pending = null;
+    this.open(d.house, d.state);
+    this.toast(`${d.house.name} aus Datei geöffnet!`);
+  }
+
+  private open(h: HouseDef, state?: SaveState) {
     this.house = h;
     this.screen = 'edit';
     this.updateComplete.then(() => {
-      this.editor.loadHouse(h);
+      this.editor.loadHouse(h, state);
       window.dispatchEvent(new Event('resize'));
     });
   }
@@ -167,6 +210,19 @@ export class PmApp extends LitElement {
         ${this.screen === 'edit' && this.editor ? this.renderEditorUI() : nothing}
       </div>
       ${this.ghost ? html`<img class="ghost" src=${this.ghost.src} style="left:${this.ghost.x}px;top:${this.ghost.y}px" />` : nothing}
+      <input id="file" type="file" accept=".json,application/json" hidden @change=${(e: Event) => this.onFile(e)} />
+      ${this.pending
+        ? html`<div class="help" @click=${() => (this.pending = null)}>
+            <div class="helpbox" @click=${(e: Event) => e.stopPropagation()}>
+              <h2>Datei öffnen?</h2>
+              <p>Für „${this.pending.house.name}“ gibt es hier schon einen Stand. Er wird durch die Datei ersetzt.</p>
+              <div style="display:flex;gap:8px">
+                <button class="sb del" @click=${() => this.openFile(this.pending!)}>📂 Ja, ersetzen</button>
+                <button class="sb" @click=${() => (this.pending = null)}>Nein, behalten</button>
+              </div>
+            </div>
+          </div>`
+        : nothing}
       ${this.toastMsg ? html`<div class="toast">${this.toastMsg}</div>` : nothing}
     `;
   }
@@ -174,8 +230,9 @@ export class PmApp extends LitElement {
   private renderSelect() {
     return html`
       <div class="select">
-        <h1>🏡 Mein Traumhaus-Planer</h1>
+        <h1>🏡 Klaras und Jonas' Traumhaus-Planer</h1>
         <p class="sub">Such dir ein Haus aus – dann richtest du es ganz nach deinem Geschmack ein!</p>
+        <p><button class="tb back" ?disabled=${!this.ready} @click=${() => this.pickFile()}><span>📂</span>Gesicherte Datei öffnen</button></p>
         <div class="cards">
           ${HOUSES.map(
             (h) => html`
@@ -212,14 +269,19 @@ export class PmApp extends LitElement {
                 <span>${ed.activeTop === 0 ? '⬇️' : '⬆️'}</span>${ed.activeTop === 0 ? 'Nur Erdgeschoss' : 'Alle Etagen'}
               </button>`
             : nothing}
+          ${ed.house?.stands.length
+            ? html`<button class="tb ${ed.brush.on ? 'on' : ''}" @click=${() => ed.setBrush({ on: !ed.brush.on })}><span>🖌️</span>Sitze bemalen</button>`
+            : nothing}
           <button class="tb ${ed.lowWalls ? 'on' : ''}" @click=${() => ed.setLowWalls(!ed.lowWalls)}><span>✂️</span>Wände niedrig</button>
           <button class="tb ${ed.roofOn ? 'on' : ''}" @click=${() => ed.setRoof(!ed.roofOn)}><span>🏠</span>Dach</button>
           <button class="tb ${ed.autoTour ? 'on' : ''}" @click=${() => ed.setAutoTour(!ed.autoTour)}><span>🔄</span>Rundflug</button>
+          <button class="tb" title="Als Datei sichern" @click=${() => this.saveFile()}><span>💾</span>Sichern</button>
+          <button class="tb" title="Gesicherte Datei öffnen" @click=${() => this.pickFile()}><span>📂</span>Öffnen</button>
           <button class="tb" @click=${() => (this.helpOpen = !this.helpOpen)}><span>❓</span>Hilfe</button>
           <button class="tb ${this.confirmClear ? 'on' : ''}" @click=${() => (this.confirmClear = !this.confirmClear)}><span>🧹</span>Ausräumen</button>
         </div>
       </div>
-      ${this.renderCatalog()} ${this.renderSelection()}
+      ${this.renderCatalog()} ${ed.brush.on ? this.renderBrush() : this.renderSelection()}
       ${ed.mode !== 'drone' ? this.renderPad() : nothing}
       ${ed.collidingCount > 0
         ? html`<div class="warn">🔴 ${ed.collidingCount} Sachen stoßen zusammen</div>`
@@ -229,7 +291,7 @@ export class PmApp extends LitElement {
         ? html`<div class="help" @click=${() => (this.confirmClear = false)}>
             <div class="helpbox" @click=${(e: Event) => e.stopPropagation()}>
               <h2>Alles ausräumen?</h2>
-              <p>Alle Möbel und Beläge in diesem Haus werden entfernt.</p>
+              <p>Alle Möbel und Beläge in diesem Haus werden entfernt.${ed.house?.stands.length ? ' Die Sitze bekommen wieder ihre Anfangsfarbe.' : ''}</p>
               <div style="display:flex;gap:8px">
                 <button class="sb del" @click=${() => { ed.clearAll(); this.confirmClear = false; }}>🧹 Ja, ausräumen</button>
                 <button class="sb" @click=${() => (this.confirmClear = false)}>Nein, behalten</button>
@@ -251,7 +313,7 @@ export class PmApp extends LitElement {
         </div>`;
       });
     } else {
-      tiles = ITEMS.filter((i) => i.cat === cat.id).map((d) => {
+      tiles = ITEMS.filter((i) => i.cat === cat.id && !(i.seat && this.house?.stands)).map((d) => {
         const src = this.itemThumbs.get(d.id) ?? '';
         return html`<div class="tile" @pointerdown=${(e: PointerEvent) => this.onTileDown(e, { kind: 'item', def: d }, src)}>
           <img src=${src} alt="" draggable="false" /><span>${d.name}</span>
@@ -305,6 +367,31 @@ export class PmApp extends LitElement {
     `;
   }
 
+  private renderBrush() {
+    const ed = this.editor, b = ed.brush;
+    const sizes: [number, string][] = [[1, 'Fein'], [2, 'Mittel'], [4, 'Dick'], [8, 'Riesig']];
+    return html`<div class="selwrap">
+      <div class="stylepick brush">
+        <div class="sphead">🖌️ Sitze bemalen <button class="sb x" title="Pinsel weglegen" @click=${() => ed.setBrush({ on: false })}>✕</button></div>
+        <div class="hint">Fahr mit dem Pinsel über die Sitze. Neben der Tribüne ziehen dreht die Kamera.</div>
+        <div class="swatches">
+          ${SWATCHES.map((c) => html`<button class="sw ${c === b.color ? 'on' : ''}" style="background:${hexStr(c)}" title=${hexStr(c)} @click=${() => ed.setBrush({ color: c })}></button>`)}
+          <label class="sw own ${SWATCHES.includes(b.color) ? '' : 'on'}" title="Eigene Farbe">
+            🎨
+            <input type="color" .value=${hexStr(b.color)} @input=${(e: Event) => ed.setBrush({ color: parseInt((e.target as HTMLInputElement).value.slice(1), 16) })} />
+          </label>
+        </div>
+        <div class="brushrow">
+          ${sizes.map(([n, name]) => html`<button class="sb ${b.size === n ? 'on' : ''}" title="${n} × ${n} Sitze" @click=${() => ed.setBrush({ size: n })}>${name}</button>`)}
+          <button class="sb" ?disabled=${!ed.canUndoSeats} @click=${() => ed.undoSeats()}>↩ Zurück</button>
+        </div>
+        <div class="brushrow">
+          ${ed.house!.stands.map((s) => html`<button class="sb" @click=${() => ed.fillStand(s.id)}>🪣 ${ed.house!.def.rooms.find((r) => r.id === s.id)?.name} füllen</button>`)}
+        </div>
+      </div>
+    </div>`;
+  }
+
   private renderStylePicker(suggested: number[], color: number, pattern: string) {
     const ed = this.editor;
     const cols = [...new Set([...suggested.filter((c) => c !== 0xffffff || suggested.length > 1), ...SWATCHES])];
@@ -356,11 +443,13 @@ export class PmApp extends LitElement {
             <li>🖱️ <b>Einrichten:</b> Sachen links aus dem Katalog ins Haus ziehen. Antippen setzt sie in die Bildmitte.</li>
             <li>🎨 <b>Böden, Wände, Decken:</b> Belag auf ein Zimmer oder eine Wand ziehen – das ganze Zimmer wird neu gestaltet. Außenwände geben dem Haus eine neue Farbe.</li>
             <li>✥ <b>Verschieben:</b> Gegenstand anklicken und ziehen – oder die farbigen Pfeile benutzen. Mit „Drehen“ erscheint ein Ring.</li>
+            <li>🖌️ <b>Stadion:</b> Mit „Sitze bemalen“ über die Tribüne fahren – jeder Sitz ist ein Farbpunkt, so entstehen Schriften und Vereinslogos.</li>
             <li>🧱 <b>Wände</b> halten Möbel auf. 🔴 <b>Rot</b> leuchtet, was mit etwas anderem zusammenstößt.</li>
             <li>🚁 <b>Drohne:</b> linke Maustaste drehen, rechte schieben, Mausrad zoomen.</li>
+            <li>👆 <b>Mit den Fingern:</b> ein Finger dreht, zwei Finger zusammen schieben die Ansicht, zwei Finger auseinander oder zusammen zoomen.</li>
             <li>🧍 <b>Figur / 👀 Ich-Sicht:</b> mit W A S D oder den Pfeilen durchs Haus laufen, Treppen hoch und runter.</li>
             <li>⌨️ <b>Tasten:</b> R = drehen, Entf = löschen, Esc = abwählen.</li>
-            <li>💾 Alles wird automatisch im Browser gespeichert.</li>
+            <li>💾 Alles wird automatisch im Browser gespeichert. Mit <b>Sichern</b> bekommst du zusätzlich eine Datei, die du mit <b>Öffnen</b> wieder lädst – auch auf einem anderen Computer.</li>
           </ul>
           <button class="tb on" @click=${() => (this.helpOpen = false)}>Alles klar!</button>
         </div>
@@ -476,6 +565,9 @@ export class PmApp extends LitElement {
       width: 360px; max-width: 100%; box-sizing: border-box;
       background: var(--panel); padding: 8px 12px 12px; border-radius: 20px; box-shadow: 0 8px 24px rgba(60, 30, 80, 0.18); z-index: 5;
     }
+    .brush { width: 470px; }
+    .brushrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .sb:disabled { opacity: 0.4; cursor: default; }
     .sphead { font-weight: 600; display: flex; justify-content: space-between; align-items: center; margin: 4px 0 6px; }
     .sphead .sb { padding: 2px 6px; }
     .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 6px; }

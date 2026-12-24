@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { HouseDef, RoomDef, StairDef } from './houses';
 import type { Rect } from './collision';
+import { buildStand, STAND_HEIGHT, type Stand } from './stands';
 import { GRASS, RAW, plaster, stoneWall, roofTiles, textureFor, type Covering } from './textures';
 
 export const H = 2.7; // Etagenhöhe
@@ -25,6 +26,7 @@ export interface HouseModel {
   windows: THREE.Group[];
   decorClip: THREE.Plane;
   decorTop: THREE.Group;
+  stands: Stand[];
   levels: number;
   center: THREE.Vector3;
   size: THREE.Vector3;
@@ -299,6 +301,7 @@ export function buildHouse(def: HouseDef): HouseModel {
         lg.add(m);
         floors.push(m);
       }
+      if (def.stands?.some((s) => s.room === r.id)) continue; // Tribünen sind oben offen
       const cm = getMat('ceil:' + r.id, null);
       for (const p of sub(r, holesUnder(L))) {
         const g = new THREE.PlaneGeometry(p.x1 - p.x0, p.z1 - p.z0);
@@ -324,6 +327,19 @@ export function buildHouse(def: HouseDef): HouseModel {
         minX = Math.min(minX, r.x); maxX = Math.max(maxX, r.x + r.w); minZ = Math.min(minZ, r.z); maxZ = Math.max(maxZ, r.z + r.d);
       }
     }
+  }
+
+  // ---------- Tribünen ----------
+  const stands: Stand[] = [];
+  for (const sd of def.stands ?? []) {
+    const r = def.rooms.find((q) => q.id === sd.room)!;
+    const st = buildStand(sd, r, r.level * H, T / 2, getMat('floor:' + r.id, null), worldUV);
+    st.terrace.userData = { kind: 'floor', key: 'floor:' + r.id, level: r.level, room: r.id };
+    floors.push(st.terrace);
+    levelGroups[r.level].add(st.terrace, st.seats);
+    disposables.push(st.terrace.geometry, st.seats.geometry, st.seats.material as THREE.Material, st.seats);
+    for (const rect of st.colliders) colliders.push({ rect, level: r.level });
+    stands.push(st);
   }
 
   // ---------- Treppen ----------
@@ -379,7 +395,8 @@ export function buildHouse(def: HouseDef): HouseModel {
   const gableMat = getMat('wall:outside', null);
   disposables.push(roofMat);
   const top = roomsOn(levels - 1);
-  const topY = levels * H;
+  // Über Tribünen sitzt das Dach höher, damit auch in der letzten Reihe Platz zum Stehen ist
+  const topY = levels * H + (stands.length ? STAND_HEIGHT : 0);
   let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
   for (const r of def.rooms) {
     bx0 = Math.min(bx0, r.x); bx1 = Math.max(bx1, r.x + r.w); bz0 = Math.min(bz0, r.z); bz1 = Math.max(bz1, r.z + r.d);
@@ -444,6 +461,15 @@ export function buildHouse(def: HouseDef): HouseModel {
       m.castShadow = true;
       m.receiveShadow = true;
       roof.add(m);
+      if (!stands.length) continue;
+      for (const px of [r.x, r.x + r.w])
+        for (const pz of [r.z, r.z + r.d]) {
+          const pg = new THREE.BoxGeometry(T, STAND_HEIGHT, T).translate(px, topY - STAND_HEIGHT / 2, pz);
+          disposables.push(pg);
+          const post = new THREE.Mesh(pg, frameMat);
+          post.castShadow = true;
+          roof.add(post);
+        }
     }
   }
   group.add(roof);
@@ -573,6 +599,10 @@ export function buildHouse(def: HouseDef): HouseModel {
       const inHole = holesOn(L).some((h) => x > h.x && x < h.x + h.w && z > h.z && z < h.z + h.d);
       if (!inHole) cands.push(L * H);
     }
+    for (const sd of stands) {
+      const y = sd.surfaceY(x, z);
+      if (y !== null) cands.push(y);
+    }
     for (const st of stairs) {
       if (x < st.x || x > st.x + st.w || z < st.z || z > st.z + st.d) continue;
       let t = 0;
@@ -593,7 +623,7 @@ export function buildHouse(def: HouseDef): HouseModel {
   };
 
   const model: HouseModel = {
-    def, group, levelGroups, roof, windows, decorClip, decorTop, walls, floors, ceilings, ground, occluders, colliders, clipPlanes, levels, center, size,
+    def, group, levelGroups, roof, windows, decorClip, decorTop, walls, floors, ceilings, ground, occluders, colliders, clipPlanes, stands, levels, center, size,
     roomAt: (x, z, level) => roomAt(x, z, level, 0.1),
     groundY,
     defaultCovering,

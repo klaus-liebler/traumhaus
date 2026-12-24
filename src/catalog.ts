@@ -13,6 +13,8 @@ export interface ItemDef {
   colors: number[];
   /** flache Dinge (Teppiche) kollidieren nicht */
   flat?: boolean;
+  /** Stadionsitze: gibt es nicht im Katalog, wenn das Haus schon feste Tribünen hat */
+  seat?: boolean;
   /** L-förmige Möbel: Größe der freien Ecke (bei −x/+z) in Metern */
   notch?: { x: number; z: number };
   build: (c: number) => THREE.Group;
@@ -1414,6 +1416,8 @@ export const ITEMS: ItemDef[] = [
 ];
 
 void SKIN; void TEAL; void LILAC; void CREAM;
+
+for (const i of ITEMS) if (['sitzblock10', 'sitzblock5', 'sitzreihe', 'stadionsitz'].includes(i.id)) i.seat = true;
 
 export function itemById(id: string) {
   return ITEMS.find((i) => i.id === id);

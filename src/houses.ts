@@ -4,6 +4,9 @@ export interface OpeningDef { type: 'door' | 'window' | 'rail'; level: number; x
 /** Treppe: Rechteck auf `level`, steigt in Richtung `dir` an und endet auf level+1 */
 export interface StairDef { level: number; x: number; z: number; w: number; d: number; dir: 'x+' | 'x-' | 'z+' | 'z-' }
 
+/** Fest bestuhlte Tribüne, füllt den Raum `room`; `front` zeigt zum Spielfeld */
+export interface StandDef { room: string; front: 'z-' | 'z+'; color: number }
+
 export interface HouseDef {
   id: string;
   name: string;
@@ -22,6 +25,7 @@ export interface HouseDef {
   stairs?: StairDef[];
   /** Fußballfeld (Deko auf dem Rasen) */
   pitch?: { x: number; z: number; w: number; d: number };
+  stands?: StandDef[];
   spawn: { x: number; z: number; yaw: number };
 }
 
@@ -156,7 +160,7 @@ export const HOUSES: HouseDef[] = [
   {
     id: 'stadion',
     name: 'Fußballstadion',
-    description: 'Arena mit Spielfeld: oben zwei Tribünen für Sitzblöcke, unten Umkleiden, Duschen & WCs und Spieler-Lounges.',
+    description: 'Arena mit Spielfeld und zwei voll bestuhlten Tribünen, deren Sitze du mit dem Pinsel bemalen kannst. Unten Umkleiden, Duschen & WCs und Spieler-Lounges.',
     emoji: '⚽',
     roof: 'flat',
     wallColor: 0xe9eef5,
@@ -191,11 +195,15 @@ export const HOUSES: HouseDef[] = [
       win(0, 0, 3, 1.6), win(0, 30, 3, 1.6),
       // Tribünen: offen zum Spielfeld
       rail(1, 15, 26, 29.6), rail(1, 15, 8, 29.6),
-      win(1, 0, 30, 2.4), win(1, 30, 30, 2.4), win(1, 0, 4, 2.4), win(1, 30, 4, 2.4),
     ],
     stairs: [
-      { level: 0, x: 12.3, z: 28.5, w: 1, d: 4, dir: 'z-' },
-      { level: 0, x: 14.5, z: 1.5, w: 1, d: 4, dir: 'z+' },
+      // enden im Umlauf vor der ersten Sitzreihe
+      { level: 0, x: 1, z: 26.1, w: 4, d: 1, dir: 'x+' },
+      { level: 0, x: 1, z: 6.9, w: 4, d: 1, dir: 'x+' },
+    ],
+    stands: [
+      { room: 'haupttribuene', front: 'z-', color: 0xff5a5a },
+      { room: 'gegentribuene', front: 'z+', color: 0x3a7bd5 },
     ],
     pitch: { x: 1, z: 9.5, w: 28, d: 15 },
     spawn: { x: 15, z: 37, yaw: Math.PI },
