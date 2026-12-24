@@ -123,7 +123,7 @@ const bricks = (c: number, mortar: number) => (g: CanvasRenderingContext2D, s: n
     }
 };
 
-function flower(g: CanvasRenderingContext2D, x: number, y: number, r: number, petal: string, mid: string) {
+export function flower(g: CanvasRenderingContext2D, x: number, y: number, r: number, petal: string, mid: string) {
   g.fillStyle = petal;
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
@@ -151,7 +151,7 @@ const flowers = (bg: number, cols: number[]) => (g: CanvasRenderingContext2D, s:
   });
 };
 
-function heartPath(g: CanvasRenderingContext2D, x: number, y: number, sz: number) {
+export function heartPath(g: CanvasRenderingContext2D, x: number, y: number, sz: number) {
   g.beginPath();
   g.moveTo(x, y + sz * 0.3);
   g.bezierCurveTo(x, y, x - sz * 0.5, y, x - sz * 0.5, y + sz * 0.3);
@@ -169,7 +169,7 @@ const hearts = (bg: number, fg: number) => (g: CanvasRenderingContext2D, s: numb
     for (let x = 0; x < 4; x++) heartPath(g, (x + (y % 2 ? 0.5 : 0)) * (s / 4) + s / 8, y * (s / 4) + s / 32, s / 8);
 };
 
-function starPath(g: CanvasRenderingContext2D, x: number, y: number, r: number) {
+export function starPath(g: CanvasRenderingContext2D, x: number, y: number, r: number) {
   g.beginPath();
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 - Math.PI / 2;

@@ -6,6 +6,7 @@ import { COVERINGS, coveringThumb } from './textures';
 import { renderHouseThumbs, renderItemThumbs } from './thumbs';
 import { loadKenney } from './kenney';
 import { loadCults, CULTS_CREDIT } from './cults';
+import { PATTERNS, SWATCHES, hexStr, isTintable, patternThumb } from './patterns';
 
 export class PmApp extends LitElement {
   static properties = {
@@ -17,6 +18,7 @@ export class PmApp extends LitElement {
     helpOpen: { state: true },
     confirmClear: { state: true },
     ready: { state: true },
+    styleOpen: { state: true },
   };
 
   declare screen: 'select' | 'edit';
@@ -27,6 +29,7 @@ export class PmApp extends LitElement {
   declare helpOpen: boolean;
   declare confirmClear: boolean;
   declare ready: boolean;
+  declare styleOpen: boolean;
 
   private editor!: Editor;
   private house: HouseDef | null = null;
@@ -46,6 +49,7 @@ export class PmApp extends LitElement {
     this.helpOpen = false;
     this.confirmClear = false;
     this.ready = false;
+    this.styleOpen = false;
     for (const c of COVERINGS) this.coverThumbs.set(c.id, coveringThumb(c));
     this.houseThumbs = renderHouseThumbs(HOUSES);
     window.addEventListener('pointermove', (e) => this.onDragMove(e));
@@ -59,6 +63,7 @@ export class PmApp extends LitElement {
     this.editor = new Editor(vp);
     const bump = () => (this.tick = this.tick + 1);
     for (const ev of ['change', 'selection', 'overlaps']) this.editor.addEventListener(ev, bump);
+    this.editor.addEventListener('selection', () => (this.styleOpen = false));
     this.editor.addEventListener('toast', (e) => this.toast((e as CustomEvent).detail));
     Object.assign(window, { editor: this.editor, ITEMS });
     this.init();
@@ -265,7 +270,7 @@ export class PmApp extends LitElement {
         <div class="items">
           <div class="cathead">${cat.icon} ${cat.name}</div>
           <div class="hint">Ziehe es ins Haus – oder tippe drauf.</div>
-          ${cat.kind === 'item' ? html`<div class="credit">Mit Möbeln aus dem Furniture Kit von Kenney (CC0)${cat.id === 'garten' ? html`<br />${CULTS_CREDIT}` : nothing}</div>` : nothing}
+          ${cat.kind === 'item' && ITEMS.some((i) => i.cat === cat.id && i.id.startsWith('k-')) ? html`<div class="credit">Mit Möbeln aus dem Furniture Kit von Kenney (CC0)${cat.id === 'garten' ? html`<br />${CULTS_CREDIT}` : nothing}</div>` : nothing}
           <div class="grid">${tiles}</div>
         </div>
       </div>
@@ -277,8 +282,10 @@ export class PmApp extends LitElement {
     const it = ed.selected;
     if (!it) return nothing;
     const d = it.userData.def;
-    const color = d.colors[it.userData.colorIdx % d.colors.length];
-    return html`
+    const color = it.userData.color;
+    const tintable = isTintable(d);
+    return html`<div class="selwrap">
+      ${tintable && this.styleOpen ? this.renderStylePicker(d.colors, color, it.userData.pattern) : nothing}
       <div class="selbar">
         <div class="selname">${d.name}</div>
         <button class="sb ${ed.gizmoMode === 'translate' ? 'on' : ''}" @click=${() => ed.setGizmoMode('translate')}>✥ Schieben</button>
@@ -286,12 +293,41 @@ export class PmApp extends LitElement {
           ? html`<button class="sb ${ed.gizmoMode === 'rotate' ? 'on' : ''}" @click=${() => ed.setGizmoMode('rotate')}>⟳ Drehen</button>
               <button class="sb" @click=${() => ed.rotateSelected(90)}>↻ 90°</button>`
           : nothing}
-        <button class="sb" @click=${() => ed.recolorSelected()}>
-          <i class="dot" style="background:#${color.toString(16).padStart(6, '0')}"></i> Farbe
-        </button>
+        ${tintable
+          ? html`<button class="sb ${this.styleOpen ? 'on' : ''}" @click=${() => (this.styleOpen = !this.styleOpen)}>
+              <i class="dot" style="background:${hexStr(color)}"></i> Farbe
+            </button>`
+          : nothing}
         <button class="sb" @click=${() => ed.duplicateSelected()}>⧉ Nochmal</button>
         <button class="sb del" @click=${() => ed.deleteSelected()}>🗑 Weg damit</button>
         <button class="sb x" @click=${() => ed.select(null)}>✕</button>
+      </div></div>
+    `;
+  }
+
+  private renderStylePicker(suggested: number[], color: number, pattern: string) {
+    const ed = this.editor;
+    const cols = [...new Set([...suggested.filter((c) => c !== 0xffffff || suggested.length > 1), ...SWATCHES])];
+    return html`
+      <div class="stylepick">
+        <div class="sphead">Farbe <button class="sb x" @click=${() => (this.styleOpen = false)}>✕</button></div>
+        <div class="swatches">
+          ${cols.map(
+            (c) => html`<button class="sw ${c === color ? 'on' : ''}" style="background:${hexStr(c)}" title=${hexStr(c)} @click=${() => ed.styleSelected(c)}></button>`,
+          )}
+          <label class="sw own" title="Eigene Farbe">
+            🎨
+            <input type="color" .value=${hexStr(color)} @input=${(e: Event) => ed.styleSelected(parseInt((e.target as HTMLInputElement).value.slice(1), 16))} />
+          </label>
+        </div>
+        <div class="sphead">Muster</div>
+        <div class="patterns">
+          ${PATTERNS.map(
+            (p) => html`<button class="pat ${p.id === pattern ? 'on' : ''}" @click=${() => ed.styleSelected(undefined, p.id)}>
+              <img src=${patternThumb(p.id, color)} alt="" /><span>${p.name}</span>
+            </button>`,
+          )}
+        </div>
       </div>
     `;
   }
@@ -421,8 +457,12 @@ export class PmApp extends LitElement {
     .tile span { font-size: 13px; display: block; margin-top: 2px; line-height: 1.15; }
     .ghost { position: fixed; width: 80px; height: 80px; margin: -40px 0 0 -40px; pointer-events: none; opacity: 0.85; border-radius: 14px; z-index: 50; }
 
-    .selbar {
+    .selwrap {
       position: absolute; left: 350px; right: 8px; bottom: 10px; margin: 0 auto; width: fit-content; max-width: calc(100% - 360px);
+      display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+    }
+    .selwrap > * { pointer-events: auto; }
+    .selbar {
       display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--panel); padding: 6px; border-radius: 20px;
       box-shadow: 0 8px 24px rgba(60, 30, 80, 0.18);
     }
@@ -432,6 +472,21 @@ export class PmApp extends LitElement {
     .sb.del { background: #ffe0e0; }
     .sb.x { background: transparent; box-shadow: none; }
     .dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; display: inline-block; }
+    .stylepick {
+      width: 360px; max-width: 100%; box-sizing: border-box;
+      background: var(--panel); padding: 8px 12px 12px; border-radius: 20px; box-shadow: 0 8px 24px rgba(60, 30, 80, 0.18); z-index: 5;
+    }
+    .sphead { font-weight: 600; display: flex; justify-content: space-between; align-items: center; margin: 4px 0 6px; }
+    .sphead .sb { padding: 2px 6px; }
+    .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 6px; }
+    .sw { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px #d8c8d2; padding: 0; position: relative; }
+    .sw.on { box-shadow: 0 0 0 3px var(--pink); }
+    .sw.own { display: flex; align-items: center; justify-content: center; font-size: 17px; cursor: pointer; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+    .sw.own input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: none; padding: 0; }
+    .patterns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .pat { border: 3px solid transparent; background: #fff; border-radius: 14px; padding: 4px; display: flex; flex-direction: column; align-items: center; font-size: 12px; box-shadow: 0 3px 0 #e8d8e2; }
+    .pat img { width: 100%; aspect-ratio: 1; border-radius: 10px; display: block; }
+    .pat.on { border-color: var(--pink); }
     .warn { position: absolute; right: 12px; top: var(--tbh, 64px); background: #ff4d4d; color: #fff; padding: 6px 14px; border-radius: 14px; font-weight: 600; }
     .toast {
       position: fixed; left: 50%; top: 72px; transform: translateX(-50%); background: #fff; padding: 10px 20px; border-radius: 99px;
@@ -455,8 +510,9 @@ export class PmApp extends LitElement {
       .cat { width: 52px; }
       .cat .cn { display: none; }
       .grid { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
-      .selbar { left: 8px; max-width: calc(100% - 16px); bottom: calc(42% + 16px); }
+      .selwrap { left: 8px; max-width: calc(100% - 16px); bottom: calc(42% + 16px); }
       .walkhint { display: none; }
+      .stylepick { max-height: 40vh; overflow-y: auto; }
       .pad { bottom: calc(42% + 16px); }
       .title { display: none; }
       .tb { font-size: 0; padding: 6px 8px; }

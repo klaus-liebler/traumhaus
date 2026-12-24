@@ -6,7 +6,7 @@ import { GRASS, RAW, plaster, stoneWall, roofTiles, textureFor, type Covering } 
 export const H = 2.7; // Etagenhöhe
 export const T = 0.2; // Wandstärke
 const SLAB = 0.1;
-const DOOR_H = 2.1, SILL = 0.9, WIN_TOP = 2.1;
+const DOOR_H = 2.1, SILL = 0.9, WIN_TOP = 2.1, RAIL_H = 1.0;
 
 export interface Collider { rect: Rect; level: number }
 
@@ -211,6 +211,7 @@ export function buildHouse(def: HouseDef): HouseModel {
         const oa = o.s - o.w / 2, ob = o.s + o.w / 2;
         piece(s, oa, y0, y1);
         if (o.type === 'door') piece(oa, ob, y0 + DOOR_H, y1);
+        else if (o.type === 'rail') piece(oa, ob, y0, y0 + RAIL_H);
         else {
           piece(oa, ob, y0, y0 + SILL);
           piece(oa, ob, y0 + WIN_TOP, y1);
@@ -558,6 +559,8 @@ export function buildHouse(def: HouseDef): HouseModel {
   ground.userData = { kind: 'ground', level: 0 };
   group.add(ground);
 
+  if (def.pitch) buildPitch(def.pitch, bx0, bx1, bz0, bz1, group, disposables, colliders);
+
   const occluders = [...walls, ...floors, ...ceilings];
 
   const center = new THREE.Vector3((bx0 + bx1) / 2, 0, (bz0 + bz1) / 2);
@@ -613,3 +616,112 @@ export function buildHouse(def: HouseDef): HouseModel {
 }
 
 export type { StairDef };
+
+/** Fußballfeld mit Linien, Toren und Flutlichtmasten */
+function buildPitch(
+  p: { x: number; z: number; w: number; d: number },
+  bx0: number, bx1: number, bz0: number, bz1: number,
+  group: THREE.Group, disposables: { dispose(): void }[], colliders: Collider[],
+) {
+  const PX = 40; // Pixel pro Meter
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(p.w * PX);
+  cv.height = Math.round(p.d * PX);
+  const g = cv.getContext('2d')!;
+  const W = cv.width, Hh = cv.height, m = 1 * PX;
+  const stripes = 12;
+  for (let i = 0; i < stripes; i++) {
+    g.fillStyle = i % 2 ? '#4fae4a' : '#5cbf55';
+    g.fillRect((i * W) / stripes, 0, W / stripes + 1, Hh);
+  }
+  g.strokeStyle = '#ffffff';
+  g.fillStyle = '#ffffff';
+  g.lineWidth = 0.1 * PX;
+  const fw = W - 2 * m, fh = Hh - 2 * m;
+  g.strokeRect(m, m, fw, fh);
+  g.beginPath();
+  g.moveTo(W / 2, m);
+  g.lineTo(W / 2, Hh - m);
+  g.stroke();
+  g.beginPath();
+  g.arc(W / 2, Hh / 2, 2.5 * PX, 0, Math.PI * 2);
+  g.stroke();
+  const dot = (x: number, y: number) => {
+    g.beginPath();
+    g.arc(x, y, 0.15 * PX, 0, Math.PI * 2);
+    g.fill();
+  };
+  dot(W / 2, Hh / 2);
+  for (const side of [0, 1]) {
+    const x0 = side ? W - m : m, dir = side ? -1 : 1;
+    const box = (len: number, h: number) => g.strokeRect(side ? x0 - len * PX : x0, Hh / 2 - (h * PX) / 2, len * PX, h * PX);
+    box(4, 9);
+    box(1.5, 4.5);
+    dot(x0 + dir * 3 * PX, Hh / 2);
+    g.beginPath();
+    g.arc(x0 + dir * 3 * PX, Hh / 2, 2.5 * PX, side ? Math.PI - 0.93 : -0.93, side ? Math.PI + 0.93 : 0.93);
+    g.stroke();
+  }
+  for (const [cx, cy, a0] of [[m, m, 0], [W - m, m, Math.PI / 2], [W - m, Hh - m, Math.PI], [m, Hh - m, -Math.PI / 2]]) {
+    g.beginPath();
+    g.arc(cx, cy, 0.5 * PX, a0, a0 + Math.PI / 2);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const geo = new THREE.PlaneGeometry(p.w, p.d);
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(p.x + p.w / 2, 0.012, p.z + p.d / 2);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
+  disposables.push(geo, mat, tex);
+  const field = new THREE.Mesh(geo, mat);
+  field.receiveShadow = true;
+  field.userData.noRaycast = true;
+  group.add(field);
+
+  // Tore
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+  const net = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
+  const grey = new THREE.MeshStandardMaterial({ color: 0x8a929c, roughness: 0.5, metalness: 0.3 });
+  const lamp = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6d0, emissiveIntensity: 0.8 });
+  disposables.push(white, net, grey, lamp);
+  const add = (geom: THREE.BufferGeometry, mt: THREE.Material, x: number, y: number, z: number) => {
+    disposables.push(geom);
+    const me = new THREE.Mesh(geom, mt);
+    me.position.set(x, y, z);
+    me.castShadow = true;
+    group.add(me);
+    return me;
+  };
+  const gw = 3.6, gh = 1.8, gd = 1.0, cz = p.z + p.d / 2;
+  for (const side of [0, 1]) {
+    const x = side ? p.x + p.w - 1 : p.x + 1, out = side ? 1 : -1;
+    for (const sz of [-1, 1]) add(new THREE.CylinderGeometry(0.06, 0.06, gh, 12), white, x, gh / 2, cz + (sz * gw) / 2);
+    add(new THREE.CylinderGeometry(0.06, 0.06, gw + 0.12, 12), white, x, gh, cz).rotation.x = Math.PI / 2;
+    const back = add(new THREE.PlaneGeometry(gw, Math.hypot(gd, gh)), net, x + (out * gd) / 2, gh / 2, cz);
+    back.rotation.set(0, Math.PI / 2, 0);
+    back.rotateX(-out * Math.atan2(gd, gh));
+    for (const sz of [-1, 1]) {
+      const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(gd, 0), new THREE.Vector2(0, gh)]);
+      const tri = add(new THREE.ShapeGeometry(sh), net, x, 0, cz + (sz * gw) / 2);
+      if (out < 0) tri.rotation.y = Math.PI;
+    }
+    for (const sz of [-1, 1]) colliders.push({ rect: { cx: x, cz: cz + (sz * gw) / 2, hx: 0.08, hz: 0.08, rot: 0, y0: 0, y1: gh }, level: 0 });
+  }
+
+  // Flutlichtmasten an den Ecken
+  const mh = 13;
+  for (const [x, z] of [[bx0 - 2, bz0 - 2], [bx1 + 2, bz0 - 2], [bx0 - 2, bz1 + 2], [bx1 + 2, bz1 + 2]]) {
+    add(new THREE.CylinderGeometry(0.15, 0.3, mh, 12), grey, x, mh / 2, z);
+    const head = add(new THREE.BoxGeometry(2.4, 1.4, 0.3), grey, x, mh + 0.5, z);
+    head.lookAt(p.x + p.w / 2, 0, cz);
+    for (let i = 0; i < 6; i++) {
+      const l = new THREE.Mesh(new THREE.CircleGeometry(0.28, 16), lamp);
+      disposables.push(l.geometry);
+      l.position.set(-0.75 + (i % 3) * 0.75, i < 3 ? 0.35 : -0.35, 0.16);
+      head.add(l);
+    }
+    colliders.push({ rect: { cx: x, cz: z, hx: 0.3, hz: 0.3, rot: 0, y0: 0, y1: mh }, level: 0 });
+  }
+}

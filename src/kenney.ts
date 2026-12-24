@@ -6,16 +6,16 @@ import { ITEMS, type ItemDef, type Placement } from './catalog';
  * Möbel aus dem „Furniture Kit“ von Kenney (www.kenney.nl), Lizenz CC0 1.0.
  * Die Modelle liegen unter assets-src/kenney/ und werden mit `npm run models` nach public/models/kenney.json gebündelt.
  */
-interface KEntry { file: string; name: string; cat: string; placement?: Placement; rot?: number; flat?: boolean; tint?: boolean }
+interface KEntry { file: string; name: string; cat: string; placement?: Placement; rot?: number; flat?: boolean; tint?: boolean; notch?: ItemDef['notch'] }
 
 const K: KEntry[] = [
   // Wohnzimmer
   { file: 'loungeSofa', name: 'Lounge-Sofa', cat: 'wohnen' },
   { file: 'loungeSofaLong', name: 'Langes Sofa', cat: 'wohnen' },
-  { file: 'loungeSofaCorner', name: 'Ecksofa', cat: 'wohnen' },
+  { file: 'loungeSofaCorner', name: 'Ecksofa', cat: 'wohnen', notch: { x: 1.14, z: 1.14 } },
   { file: 'loungeSofaOttoman', name: 'Hocker', cat: 'wohnen' },
   { file: 'loungeDesignSofa', name: 'Designsofa', cat: 'wohnen' },
-  { file: 'loungeDesignSofaCorner', name: 'Design-Ecksofa', cat: 'wohnen' },
+  { file: 'loungeDesignSofaCorner', name: 'Design-Ecksofa', cat: 'wohnen', notch: { x: 1.88, z: 1.88 } },
   { file: 'loungeChair', name: 'Loungesessel', cat: 'wohnen' },
   { file: 'loungeChairRelax', name: 'Relaxsessel', cat: 'wohnen' },
   { file: 'loungeDesignChair', name: 'Designsessel', cat: 'wohnen' },
@@ -94,7 +94,7 @@ const K: KEntry[] = [
   // Kinderzimmer
   { file: 'bear', name: 'Kuschelbär', cat: 'kinder' },
   { file: 'desk', name: 'Holzschreibtisch', cat: 'kinder' },
-  { file: 'deskCorner', name: 'Eckschreibtisch', cat: 'kinder' },
+  { file: 'deskCorner', name: 'Eckschreibtisch', cat: 'kinder', notch: { x: 1.16, z: 1.16 } },
   { file: 'chairDesk', name: 'Bürostuhl', cat: 'kinder' },
   { file: 'chair', name: 'Holzstuhl', cat: 'kinder' },
   { file: 'cardboardBoxClosed', name: 'Umzugskarton', cat: 'kinder', tint: false },
@@ -217,6 +217,7 @@ export async function loadKenney(url = 'models/kenney.json'): Promise<number> {
       placement: e.placement ?? 'floor',
       colors: e.tint === false ? [0xffffff] : TINTS,
       flat: e.flat,
+      notch: e.notch,
       build: makeBuild(e),
     });
   }

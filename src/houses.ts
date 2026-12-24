@@ -1,5 +1,6 @@
 export interface RoomDef { id: string; name: string; level: number; x: number; z: number; w: number; d: number }
-export interface OpeningDef { type: 'door' | 'window'; level: number; x: number; z: number; w?: number }
+/** rail = offene Brüstung (z. B. Tribüne zum Spielfeld) */
+export interface OpeningDef { type: 'door' | 'window' | 'rail'; level: number; x: number; z: number; w?: number }
 /** Treppe: Rechteck auf `level`, steigt in Richtung `dir` an und endet auf level+1 */
 export interface StairDef { level: number; x: number; z: number; w: number; d: number; dir: 'x+' | 'x-' | 'z+' | 'z-' }
 
@@ -19,11 +20,14 @@ export interface HouseDef {
   rooms: RoomDef[];
   openings: OpeningDef[];
   stairs?: StairDef[];
+  /** Fußballfeld (Deko auf dem Rasen) */
+  pitch?: { x: number; z: number; w: number; d: number };
   spawn: { x: number; z: number; yaw: number };
 }
 
 const R = (id: string, name: string, level: number, x: number, z: number, w: number, d: number): RoomDef => ({ id, name, level, x, z, w, d });
 const door = (level: number, x: number, z: number, w = 0.9): OpeningDef => ({ type: 'door', level, x, z, w });
+const rail = (level: number, x: number, z: number, w: number): OpeningDef => ({ type: 'rail', level, x, z, w });
 const win = (level: number, x: number, z: number, w = 1.2): OpeningDef => ({ type: 'window', level, x, z, w });
 
 export const HOUSES: HouseDef[] = [
@@ -148,5 +152,52 @@ export const HOUSES: HouseDef[] = [
     ],
     gate: { x: 7, z: 10, w: 1.6 },
     spawn: { x: 7, z: 13, yaw: Math.PI },
+  },
+  {
+    id: 'stadion',
+    name: 'Fußballstadion',
+    description: 'Arena mit Spielfeld: oben zwei Tribünen für Sitzblöcke, unten Umkleiden, Duschen & WCs und Spieler-Lounges.',
+    emoji: '⚽',
+    roof: 'flat',
+    wallColor: 0xe9eef5,
+    roofColor: 0xd9534f,
+    rooms: [
+      // Erdgeschoss Süd: Kabinentrakt
+      R('tunnel', 'Spielertunnel', 0, 0, 26, 30, 2),
+      R('kabine-heim', 'Umkleide Heim', 0, 0, 28, 8, 6),
+      R('dusche-heim', 'Duschen & WC Heim', 0, 8, 28, 4, 6),
+      R('foyer', 'Foyer', 0, 12, 28, 6, 6),
+      R('dusche-gast', 'Duschen & WC Gast', 0, 18, 28, 4, 6),
+      R('kabine-gast', 'Umkleide Gast', 0, 22, 28, 8, 6),
+      // Erdgeschoss Nord: Lounges
+      R('lounge-heim', 'Chill-Out-Lounge Heim', 0, 0, 0, 12, 6),
+      R('foyer-nord', 'Foyer Nord', 0, 12, 0, 6, 6),
+      R('lounge-gast', 'Chill-Out-Lounge Gast', 0, 18, 0, 12, 6),
+      R('gang-nord', 'Gang Nord', 0, 0, 6, 30, 2),
+      // Obergeschoss: Tribünen
+      R('haupttribuene', 'Haupttribüne', 1, 0, 26, 30, 8),
+      R('gegentribuene', 'Gegentribüne', 1, 0, 0, 30, 8),
+    ],
+    openings: [
+      // Süd
+      door(0, 15, 26, 2.4), win(0, 5, 26, 2.4), win(0, 25, 26, 2.4),
+      door(0, 4, 28, 1.2), door(0, 8, 31), door(0, 15, 28, 1.6), door(0, 22, 31), door(0, 26, 28, 1.2),
+      door(0, 15, 34, 1.6), win(0, 4, 34, 2.4), win(0, 10, 34, 0.8), win(0, 20, 34, 0.8), win(0, 26, 34, 2.4),
+      win(0, 0, 31, 1.6), win(0, 30, 31, 1.6),
+      // Nord
+      door(0, 15, 8, 2.4), win(0, 5, 8, 2.4), win(0, 25, 8, 2.4),
+      door(0, 6, 6, 1.4), door(0, 13.2, 6, 1.2), door(0, 16.8, 6, 1.2), door(0, 24, 6, 1.4),
+      door(0, 16.8, 0, 1.2), door(0, 12, 3), door(0, 18, 3), win(0, 3, 0, 2.4), win(0, 9, 0, 2.4), win(0, 21, 0, 2.4), win(0, 27, 0, 2.4),
+      win(0, 0, 3, 1.6), win(0, 30, 3, 1.6),
+      // Tribünen: offen zum Spielfeld
+      rail(1, 15, 26, 29.6), rail(1, 15, 8, 29.6),
+      win(1, 0, 30, 2.4), win(1, 30, 30, 2.4), win(1, 0, 4, 2.4), win(1, 30, 4, 2.4),
+    ],
+    stairs: [
+      { level: 0, x: 12.3, z: 28.5, w: 1, d: 4, dir: 'z-' },
+      { level: 0, x: 14.5, z: 1.5, w: 1, d: 4, dir: 'z+' },
+    ],
+    pitch: { x: 1, z: 9.5, w: 28, d: 15 },
+    spawn: { x: 15, z: 37, yaw: Math.PI },
   },
 ];

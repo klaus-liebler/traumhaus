@@ -12,7 +12,7 @@ npm run build    # statischer Build nach dist/
 npm run check    # TypeScript-Prüfung
 ```
 
-Direkt in ein Haus springen: `?haus=sonnenhaus`, `?haus=villa`, `?haus=strandhaus`.
+Direkt in ein Haus springen: `?haus=sonnenhaus`, `?haus=villa`, `?haus=strandhaus`, `?haus=schloss`, `?haus=stadion`.
 
 ## Deployment
 
@@ -35,7 +35,9 @@ npm run deploy:trocken   # bauen und nur anzeigen, was hochgeladen/ausgeführt w
 - **Kameras**: Drohne (Orbit, Rundflug), Figur (Third-Person) und Ich-Sicht (First-Person). Laufen mit WASD/Pfeilen oder dem Steuerkreuz, Treppen funktionieren, Wände und Möbel blockieren.
 - **Katalog** (`src/catalog.ts`, `src/textures.ts`): Böden, Wandbeläge, Decken, Wohnzimmer, Schlafzimmer, Küche, Bad, Kinderzimmer, Elektrogeräte, Deko, Garten – alles prozedural modelliert, mit Farbvarianten.
 - **Einrichten**: Drag & Drop aus dem Katalog (Maus und Touch), Gegenstände direkt ziehen oder per Gizmo verschieben/drehen. Dinge lassen sich auf Tische/Schränke stellen und wandern mit. Wandobjekte (Bild, Spiegel, Uhr, Vorhang …) rasten an Wänden ein, Lampen an der Decke.
-- **Kollision**: Wände sperren die Bewegung (Gegenstand wird herausgeschoben bzw. bleibt stehen), Überschneidungen mit anderen Gegenständen leuchten rot.
+- **Farbe & Muster**: „Farbe“ am ausgewählten Gegenstand öffnet Farbfelder, einen freien Farbwähler und Muster (Streifen, Karo, Punkte, Zickzack, Herzen, Sterne, Blumen). Muster landen auf allen Teilen, die die Möbelfarbe tragen (`src/patterns.ts`).
+- **Fußballstadion**: Spielfeld mit Toren und Flutlicht; oben Haupt- und Gegentribüne (offene Brüstung zum Feld) für Sitzblöcke 10×10, 5×5, Sitzreihen und Einzelsitze; unten Umkleiden, Duschen & WC, Spieler-Lounges.
+- **Kollision**: Wände sperren die Bewegung (Gegenstand wird herausgeschoben bzw. bleibt stehen), Überschneidungen mit anderen Gegenständen leuchten rot. L-förmige Möbel (Ecksofas, Eckschreibtisch) bestehen aus zwei Teilboxen, die freie Ecke lässt sich also zustellen und betreten.
 - **Ansicht**: Wände niedrig (Schnittansicht), Dach ein/aus, Etagen ausblenden.
 - **Speichern**: automatisch pro Haus im `localStorage`.
 - **Märchenschloss** mit Türmen, Zinnen, Erkern und Tor.

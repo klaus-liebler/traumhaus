@@ -3,18 +3,22 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { buildHouse, H, type HouseModel } from './houseBuilder';
 import type { HouseDef } from './houses';
-import { ITEMS, itemById, localBox, type ItemDef, type LocalBox } from './catalog';
+import { ITEMS, itemById, localBox, collisionParts, type ItemDef, type LocalBox } from './catalog';
 import { coveringById, type Covering } from './textures';
 import { overlap, pointInRect, type Rect } from './collision';
 import { Figure } from './figure';
+import { buildStyled } from './patterns';
 
 export type Mode = 'drone' | 'ego' | 'third';
 export type Entry = { kind: 'item'; def: ItemDef } | { kind: 'cover'; cov: Covering };
 
 interface ItemData {
   def: ItemDef;
-  colorIdx: number;
+  color: number;
+  pattern: string;
   local: LocalBox;
+  /** Teilboxen für die Kollision (bei Ecksofas zwei, sonst eine) */
+  parts: LocalBox[];
   model: THREE.Group;
   helper?: THREE.Object3D;
   colliding?: boolean;
@@ -32,7 +36,7 @@ interface Hit {
 
 interface SaveState {
   covers: Record<string, string>;
-  items: { t: string; c: number; p: [number, number, number]; r: number }[];
+  items: { t: string; c?: number; col?: number; pat?: string; p: [number, number, number]; r: number }[];
 }
 
 const STORE = 'traumhaus:';
@@ -173,7 +177,7 @@ export class Editor extends EventTarget {
       for (const s of st.items) {
         const d = itemById(s.t);
         if (!d) continue;
-        const it = this.createItem(d, s.c);
+        const it = this.createItem(d, s.col ?? d.colors[(s.c ?? 0) % d.colors.length], s.pat);
         it.position.set(...s.p);
         it.rotation.y = s.r;
       }
@@ -219,7 +223,8 @@ export class Editor extends EventTarget {
       covers: this.covers,
       items: this.items.map((i) => ({
         t: i.userData.def.id,
-        c: i.userData.colorIdx,
+        col: i.userData.color,
+        ...(i.userData.pattern !== 'uni' ? { pat: i.userData.pattern } : {}),
         p: [+i.position.x.toFixed(3), +i.position.y.toFixed(3), +i.position.z.toFixed(3)],
         r: +i.rotation.y.toFixed(4),
       })),
@@ -307,11 +312,11 @@ export class Editor extends EventTarget {
   }
 
   // ================= Gegenstände =================
-  private createItem(def: ItemDef, colorIdx = 0): Item {
+  private createItem(def: ItemDef, color = def.colors[0], pattern = 'uni'): Item {
     const it = new THREE.Group() as Item;
-    const model = def.build(def.colors[colorIdx % def.colors.length]);
+    const model = buildStyled(def, color, pattern);
     const local = localBox(model);
-    it.userData = { def, colorIdx, local, model };
+    it.userData = { def, color, pattern, local, parts: collisionParts(local, def.notch), model };
     it.add(model);
     model.traverse((o) => (o.userData.item = it));
     this.scene.add(it);
@@ -334,8 +339,12 @@ export class Editor extends EventTarget {
     });
   }
 
-  private rectOf(it: Item, shrink = 0): Rect {
-    const l = it.userData.local, r = it.rotation.y;
+  private rectsOf(it: Item, shrink = 0): Rect[] {
+    return it.userData.parts.map((p) => this.rectOf(it, shrink, p));
+  }
+
+  private rectOf(it: Item, shrink = 0, l = it.userData.local): Rect {
+    const r = it.rotation.y;
     const c = Math.cos(r), s = Math.sin(r);
     return {
       cx: it.position.x + c * l.cx + s * l.cz,
@@ -350,18 +359,28 @@ export class Editor extends EventTarget {
 
   private wallHits(it: Item) {
     if (!this.house) return false;
-    const r = this.rectOf(it, 0.015);
-    return this.house.colliders.some((c) => overlap(r, c.rect));
+    const rects = this.rectsOf(it, 0.015);
+    return this.house.colliders.some((c) => rects.some((r) => overlap(r, c.rect)));
   }
 
   /** Schiebt einen Gegenstand aus Wänden heraus. false = geht nicht */
   private resolveWalls(it: Item): boolean {
     if (!this.house || it.userData.def.placement === 'wall') return true;
+    const { x, z } = it.position;
+    if (this.pushOut(it, it.userData.parts)) return true;
+    if (it.userData.parts.length === 1) return false;
+    // Die Teilboxen können sich gegenseitig in die Wand drücken – dann mit der ganzen Box versuchen
+    it.position.x = x;
+    it.position.z = z;
+    return this.pushOut(it, [it.userData.local]);
+  }
+
+  private pushOut(it: Item, parts: LocalBox[]): boolean {
     for (let k = 0; k < 6; k++) {
-      const r = this.rectOf(it, 0.015);
+      const rects = parts.map((p) => this.rectOf(it, 0.015, p));
       let moved = false;
-      for (const c of this.house.colliders) {
-        const m = overlap(r, c.rect);
+      for (const c of this.house!.colliders) {
+        const m = rects.map((r) => overlap(r, c.rect)).find((v) => v);
         if (m) {
           it.position.x += m.x * 1.02;
           it.position.z += m.z * 1.02;
@@ -411,11 +430,11 @@ export class Editor extends EventTarget {
 
   updateOverlaps() {
     const list = this.items.filter((i) => !i.userData.def.flat);
-    const rects = list.map((i) => this.rectOf(i, 0.02));
+    const rects = list.map((i) => this.rectsOf(i, 0.02));
     const col = new Set<Item>();
     for (let a = 0; a < list.length; a++)
       for (let b = a + 1; b < list.length; b++)
-        if (overlap(rects[a], rects[b])) {
+        if (rects[a].some((ra) => rects[b].some((rb) => overlap(ra, rb)))) {
           col.add(list[a]);
           col.add(list[b]);
         }
@@ -449,15 +468,18 @@ export class Editor extends EventTarget {
     if (this.selected === it) return;
     if (this.selected?.userData.helper) {
       this.selected.remove(this.selected.userData.helper);
-      (this.selected.userData.helper as THREE.Box3Helper).geometry.dispose();
+      this.selected.userData.helper.traverse((o) => (o as THREE.LineSegments).geometry?.dispose());
       this.selected.userData.helper = undefined;
     }
     this.selected = it;
     if (it) {
-      const l = it.userData.local;
-      const box = new THREE.Box3(new THREE.Vector3(l.cx - l.hx, l.y0, l.cz - l.hz), new THREE.Vector3(l.cx + l.hx, l.y1, l.cz + l.hz));
-      const helper = new THREE.Box3Helper(box, 0xffc400);
-      helper.raycast = () => {};
+      const helper = new THREE.Group();
+      for (const l of it.userData.parts) {
+        const box = new THREE.Box3(new THREE.Vector3(l.cx - l.hx, l.y0, l.cz - l.hz), new THREE.Vector3(l.cx + l.hx, l.y1, l.cz + l.hz));
+        const lines = new THREE.Box3Helper(box, 0xffc400);
+        lines.raycast = () => {};
+        helper.add(lines);
+      }
       it.add(helper);
       it.userData.helper = helper;
       this.gizmo.attach(it);
@@ -522,7 +544,7 @@ export class Editor extends EventTarget {
   duplicateSelected() {
     const it = this.selected;
     if (!it) return;
-    const n = this.createItem(it.userData.def, it.userData.colorIdx);
+    const n = this.createItem(it.userData.def, it.userData.color, it.userData.pattern);
     n.rotation.y = it.rotation.y;
     const step = it.userData.def.placement === 'wall' ? new THREE.Vector3(Math.cos(it.rotation.y), 0, -Math.sin(it.rotation.y)).multiplyScalar(it.userData.local.hx * 2 + 0.1) : new THREE.Vector3(0.5, 0, 0.5);
     n.position.copy(it.position).add(step);
@@ -531,20 +553,26 @@ export class Editor extends EventTarget {
     this.afterChange();
   }
 
-  recolorSelected() {
+  /** Farbe und/oder Muster des ausgewählten Gegenstands ändern */
+  styleSelected(color?: number, pattern?: string) {
     const it = this.selected;
     if (!it) return;
     const d = it.userData.def;
-    it.userData.colorIdx = (it.userData.colorIdx + 1) % d.colors.length;
+    if (color !== undefined) it.userData.color = color;
+    if (pattern !== undefined) it.userData.pattern = pattern;
     it.remove(it.userData.model);
     it.userData.model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((x) => {
+          (x as THREE.MeshStandardMaterial).map?.dispose();
+          x.dispose();
+        });
       }
     });
-    const model = d.build(d.colors[it.userData.colorIdx]);
+    const model = buildStyled(d, it.userData.color, it.userData.pattern);
     model.traverse((o) => (o.userData.item = it));
     it.userData.model = model;
     it.userData.colliding = false;
@@ -815,8 +843,8 @@ export class Editor extends EventTarget {
 
   private stackOn(it: Item): Item[] {
     const top = it.position.y + it.userData.local.y1;
-    const r = this.rectOf(it);
-    return this.items.filter((o) => o !== it && Math.abs(o.position.y - top) < 0.05 && pointInRect(r, o.position.x, o.position.z));
+    const rects = this.rectsOf(it);
+    return this.items.filter((o) => o !== it && Math.abs(o.position.y - top) < 0.05 && rects.some((r) => pointInRect(r, o.position.x, o.position.z)));
   }
 
   private onPointerMove(e: PointerEvent) {
@@ -986,9 +1014,9 @@ export class Editor extends EventTarget {
     if (h.colliders.some((cc) => overlap(r, cc.rect))) return null;
     for (const it of this.items) {
       if (it.userData.def.flat) continue;
-      const ir = this.rectOf(it, 0.03);
-      if (ir.y1 < y + 0.35) continue; // kleine Dinge kann man übersteigen
-      if (overlap(r, ir)) return null;
+      const irs = this.rectsOf(it, 0.03);
+      if (irs[0].y1 < y + 0.35) continue; // kleine Dinge kann man übersteigen
+      if (irs.some((ir) => overlap(r, ir))) return null;
     }
     return y;
   }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { shade } from './textures';
 
 export type Placement = 'floor' | 'wall' | 'ceiling';
@@ -12,6 +13,8 @@ export interface ItemDef {
   colors: number[];
   /** flache Dinge (Teppiche) kollidieren nicht */
   flat?: boolean;
+  /** L-förmige Möbel: Größe der freien Ecke (bei −x/+z) in Metern */
+  notch?: { x: number; z: number };
   build: (c: number) => THREE.Group;
 }
 
@@ -29,6 +32,8 @@ export const CATEGORIES: Category[] = [
   { id: 'elektro', name: 'Elektrogeräte', icon: '📺', kind: 'item' },
   { id: 'deko', name: 'Deko', icon: '🌸', kind: 'item' },
   { id: 'garten', name: 'Garten', icon: '🌳', kind: 'item' },
+  { id: 'tribuene', name: 'Tribüne', icon: '🏟️', kind: 'item' },
+  { id: 'kabine', name: 'Kabine & Lounge', icon: '⚽', kind: 'item' },
 ];
 
 // ---------- Farben ----------
@@ -996,6 +1001,315 @@ function bike(c: number) {
   return b.g;
 }
 
+// ---------- Stadion: Tribüne ----------
+const SEAT_W = 0.5, ROW_D = 0.75, RISE = 0.15;
+
+/** Sitzschalen eines Blocks als EINE Geometrie (100 Sitze = 1 Mesh) */
+function seatGeometry(cols: number, rows: number, x0: number, zFront: number) {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let r = 0; r < rows; r++) {
+    const y = (r + 1) * RISE, z = zFront - r * ROW_D - 0.4;
+    for (let k = 0; k < cols; k++) {
+      const x = x0 + k * SEAT_W + SEAT_W / 2;
+      parts.push(new RoundedBoxGeometry(0.42, 0.06, 0.38, 1, 0.025).translate(x, y + 0.4, z + 0.02));
+      const back = new RoundedBoxGeometry(0.42, 0.38, 0.05, 1, 0.02);
+      back.rotateX(-0.15);
+      parts.push(back.translate(x, y + 0.6, z - 0.19));
+    }
+  }
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()));
+}
+
+function seatBlock(c: number, cols: number, rows: number) {
+  const b = new B();
+  const w = cols * SEAT_W, d = rows * ROW_D, zF = d / 2;
+  // Stufen aus Beton
+  for (let r = 0; r < rows; r++) b.box(w, (r + 1) * RISE, ROW_D, 0, ((r + 1) * RISE) / 2, zF - r * ROW_D - ROW_D / 2, r % 2 ? 0xb9b4ac : 0xc9c4bc, 0.004);
+  // Stützen der Sitze (dunkel, ebenfalls zusammengefasst)
+  const legs: THREE.BufferGeometry[] = [];
+  for (let r = 0; r < rows; r++)
+    for (let k = 0; k < cols; k++)
+      legs.push(new THREE.BoxGeometry(0.06, 0.37, 0.06).translate(-w / 2 + k * SEAT_W + SEAT_W / 2, (r + 1) * RISE + 0.2, zF - r * ROW_D - 0.42).toNonIndexed());
+  const lm = new THREE.Mesh(mergeGeometries(legs), mat(DARK));
+  lm.castShadow = true;
+  b.g.add(lm);
+  const sm = new THREE.Mesh(seatGeometry(cols, rows, -w / 2, zF), mat(c, { roughness: 0.4 }));
+  sm.castShadow = sm.receiveShadow = true;
+  b.g.add(sm);
+  // Treppengeländer an den Seiten
+  for (const sx of [-1, 1]) b.box(0.05, 0.05, d, sx * (w / 2 - 0.03), rows * RISE * 0.5 + 0.95, 0, SILVER, 0.01).rotation.x = Math.atan2(rows * RISE, d);
+  return b.g;
+}
+
+function stadiumSeat(c: number) {
+  const b = new B();
+  b.box(0.08, 0.38, 0.08, 0, 0.19, -0.02, DARK, 0.01);
+  b.box(0.36, 0.04, 0.3, 0, 0.36, 0, DARK, 0.01);
+  b.box(0.44, 0.06, 0.4, 0, 0.42, 0.02, c, 0.025);
+  b.box(0.44, 0.4, 0.05, 0, 0.64, -0.19, c, 0.02).rotation.x = -0.15;
+  return b.g;
+}
+
+function scoreboard(c: number) {
+  const b = new B();
+  b.box(1.8, 0.9, 0.1, 0, 0, 0.05, c, 0.03);
+  b.tex(1.66, 0.76, 0, 0, 0.101, (g, W, H) => {
+    g.fillStyle = '#141820';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffd23f';
+    g.font = `bold ${H * 0.18}px sans-serif`;
+    g.textAlign = 'center';
+    g.fillText('HEIM   GAST', W / 2, H * 0.28);
+    g.fillStyle = '#ff5a5a';
+    g.font = `bold ${H * 0.45}px monospace`;
+    g.fillText('2 : 1', W / 2, H * 0.72);
+    g.fillStyle = '#7fe0c8';
+    g.font = `${H * 0.13}px monospace`;
+    g.fillText("88'", W / 2, H * 0.93);
+  }, { emissive: 0xffffff, emissiveIntensity: 0.35 });
+  return b.g;
+}
+
+function fanFlag(c: number) {
+  const b = new B();
+  b.cyl(0.02, 0.02, 1.3, 0, 0.6, 0.03, SILVER, 8).rotation.z = Math.PI / 2;
+  const f = b.box(1.2, 0.8, 0.02, 0, 0.18, 0.03, c, 0.005);
+  void f;
+  b.tex(1.0, 0.2, 0, 0.18, 0.045, (g, W, H) => {
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = hexc(c);
+    g.font = `bold ${H * 0.75}px sans-serif`;
+    g.textAlign = 'center';
+    g.fillText('OLÉ OLÉ!', W / 2, H * 0.8);
+  });
+  return b.g;
+}
+
+function snackStand(c: number) {
+  const b = new B();
+  b.box(1.6, 1.0, 0.7, 0, 0.5, 0, c, 0.03);
+  b.box(1.7, 0.05, 0.85, 0, 1.03, 0.05, WHITE, 0.02);
+  for (const sx of [-1, 1]) b.cyl(0.03, 0.03, 1.1, sx * 0.78, 1.6, -0.3, SILVER, 8);
+  for (let i = 0; i < 6; i++) b.box(0.3, 0.06, 1.0, -0.75 + i * 0.3 + 0.15, 2.18, 0.05, i % 2 ? WHITE : c, 0.01).rotation.x = 0.25;
+  b.cyl(0.18, 0.18, 0.04, -0.4, 1.08, 0.05, DARK, 18);
+  for (let i = 0; i < 3; i++) b.cyl(0.025, 0.025, 0.22, -0.48 + i * 0.08, 1.12, 0.05, 0xb5651d, 8).rotation.z = Math.PI / 2;
+  b.box(0.3, 0.25, 0.2, 0.45, 1.18, 0.05, 0xff5a5a, 0.02);
+  return b.g;
+}
+
+function tvCamera(c: number) {
+  const b = new B();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    b.cyl(0.02, 0.02, 1.3, Math.sin(a) * 0.25, 0.62, Math.cos(a) * 0.25, DARK, 8).rotation.set(Math.cos(a) * 0.4, 0, -Math.sin(a) * 0.4);
+  }
+  b.box(0.3, 0.3, 0.55, 0, 1.4, 0, c, 0.04);
+  b.cyl(0.09, 0.1, 0.35, 0, 1.4, 0.42, BLACK, 18).rotation.x = Math.PI / 2;
+  b.box(0.12, 0.1, 0.02, 0.18, 1.5, -0.1, 0x8fd0f0, 0.01);
+  return b.g;
+}
+
+// ---------- Stadion: Kabine & Lounge ----------
+function locker(c: number) {
+  const b = new B();
+  for (let i = 0; i < 3; i++) {
+    const x = -0.4 + i * 0.4;
+    b.box(0.39, 1.8, 0.5, x, 0.9, 0, c, 0.015);
+    for (let k = 0; k < 4; k++) b.box(0.22, 0.015, 0.01, x, 1.55 + k * 0.04, 0.252, D(c), 0.003);
+    b.box(0.03, 0.12, 0.03, x + 0.14, 1.0, 0.26, SILVER, 0.01);
+    b.tex(0.12, 0.12, x, 1.35, 0.252, (g, W, H) => {
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#26292f';
+      g.font = `bold ${H * 0.7}px sans-serif`;
+      g.textAlign = 'center';
+      g.fillText(String([7, 10, 9][i]), W / 2, H * 0.78);
+    });
+  }
+  return b.g;
+}
+
+function changingBench(c: number) {
+  const b = new B();
+  b.box(2.0, 0.06, 0.4, 0, 0.45, 0.05, c, 0.02);
+  b.box(2.0, 0.42, 0.04, 0, 0.21, 0.2, D(c, -0.1), 0.01);
+  b.box(2.0, 0.6, 0.04, 0, 1.3, -0.15, c, 0.02);
+  b.box(2.0, 0.04, 0.3, 0, 1.95, -0.02, c, 0.01);
+  for (const sx of [-1, 1]) b.box(0.05, 2.0, 0.35, sx * 0.98, 1.0, -0.02, D(c, -0.15), 0.01);
+  const shirts = [RED, WHITE, RED, WHITE, RED];
+  for (let i = 0; i < 5; i++) {
+    const x = -0.8 + i * 0.4;
+    b.cyl(0.012, 0.012, 0.08, x, 1.75, -0.08, SILVER, 6).rotation.x = Math.PI / 2;
+    b.box(0.3, 0.38, 0.04, x, 1.5, -0.08, shirts[i], 0.02);
+  }
+  b.box(0.3, 0.16, 0.25, -0.5, 0.56, 0.05, BLACK, 0.04);
+  b.sph(0.11, 0.5, 0.11, 0.25, WHITE);
+  return b.g;
+}
+
+function tacticsBoard(c: number) {
+  const b = new B();
+  b.box(1.5, 1.0, 0.05, 0, 0, 0.025, c, 0.02);
+  b.tex(1.4, 0.9, 0, 0, 0.051, (g, W, H) => {
+    g.fillStyle = '#3f9a4a';
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2;
+    g.strokeRect(6, 6, W - 12, H - 12);
+    g.beginPath();
+    g.moveTo(W / 2, 6);
+    g.lineTo(W / 2, H - 6);
+    g.stroke();
+    g.beginPath();
+    g.arc(W / 2, H / 2, H * 0.15, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeRect(6, H * 0.3, W * 0.12, H * 0.4);
+    g.strokeRect(W - 6 - W * 0.12, H * 0.3, W * 0.12, H * 0.4);
+    const p = (x: number, y: number, col: string) => {
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(x * W, y * H, H * 0.04, 0, Math.PI * 2);
+      g.fill();
+    };
+    for (const [x, y] of [[0.08, 0.5], [0.2, 0.2], [0.2, 0.4], [0.2, 0.6], [0.2, 0.8], [0.33, 0.3], [0.33, 0.5], [0.33, 0.7], [0.44, 0.25], [0.44, 0.75], [0.46, 0.5]]) p(x, y, '#ff5a5a');
+    for (const [x, y] of [[0.7, 0.3], [0.7, 0.7], [0.62, 0.5]]) p(x, y, '#3a7bd5');
+    g.strokeStyle = '#ffd23f';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(0.46 * W, 0.5 * H);
+    g.quadraticCurveTo(0.6 * W, 0.15 * H, 0.8 * W, 0.4 * H);
+    g.stroke();
+  });
+  return b.g;
+}
+
+function massageTable(c: number) {
+  const b = new B();
+  b.box(1.9, 0.12, 0.7, 0, 0.75, 0, c, 0.05);
+  b.box(0.35, 0.05, 0.6, 0.7, 0.84, 0, L(c, 0.3), 0.03);
+  b.legs(1.7, 0.6, 0.7, SILVER, 0.025, 0.05);
+  b.box(0.6, 0.04, 0.3, -0.3, 0.83, 0, WHITE, 0.02);
+  return b.g;
+}
+
+function groupShower(c: number) {
+  const b = new B();
+  b.cyl(0.08, 0.08, 2.2, 0, 1.1, 0, c, 20);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const arm = b.cyl(0.02, 0.02, 0.3, Math.sin(a) * 0.2, 2.0, Math.cos(a) * 0.2, SILVER, 8, { metalness: 0.7, roughness: 0.2 });
+    arm.rotation.set(Math.cos(a) * Math.PI / 2, 0, -Math.sin(a) * Math.PI / 2);
+    b.cyl(0.07, 0.04, 0.05, Math.sin(a) * 0.36, 1.97, Math.cos(a) * 0.36, SILVER, 14, { metalness: 0.7, roughness: 0.2 });
+    b.cyl(0.03, 0.03, 0.05, Math.sin(a) * 0.1, 1.1, Math.cos(a) * 0.1, RED, 10).rotation.set(Math.cos(a) * Math.PI / 2, 0, -Math.sin(a) * Math.PI / 2);
+  }
+  b.cyl(0.6, 0.6, 0.02, 0, 0.01, 0, 0xd5dbe1, 28);
+  return b.g;
+}
+
+function urinal(c: number) {
+  const b = new B();
+  b.box(0.4, 0.6, 0.32, 0, 0, 0.16, WHITE, 0.12);
+  b.box(0.3, 0.45, 0.06, 0, -0.04, 0.3, L(c, 0.4), 0.05);
+  b.cyl(0.015, 0.015, 0.3, 0, 0.45, 0.05, SILVER, 8, { metalness: 0.7, roughness: 0.2 });
+  b.box(0.08, 0.04, 0.06, 0, 0.6, 0.06, c, 0.015);
+  return b.g;
+}
+
+function foosball(c: number) {
+  const b = new B();
+  b.box(1.2, 0.2, 0.75, 0, 0.8, 0, c, 0.03);
+  b.box(1.1, 0.01, 0.65, 0, 0.9, 0, 0x3f9a4a, 0.002);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.08, 0.7, 0.08, sx * 0.52, 0.35, sz * 0.3, D(c), 0.01);
+  for (let i = 0; i < 8; i++) {
+    const x = -0.49 + i * 0.14;
+    b.cyl(0.01, 0.01, 1.1, x, 0.97, 0, SILVER, 6, { metalness: 0.7 }).rotation.x = Math.PI / 2;
+    b.cyl(0.025, 0.025, 0.1, x, 0.97, (i % 2 ? 1 : -1) * 0.56, BLACK, 8).rotation.x = Math.PI / 2;
+    const n = [1, 2, 3, 5, 5, 3, 2, 1][i];
+    for (let k = 0; k < n; k++) b.box(0.03, 0.1, 0.04, x, 0.94, -0.25 + ((k + 0.5) * 0.5) / n, i < 4 === (i % 2 === 0) ? RED : BLUE, 0.01);
+  }
+  b.sph(0.02, 0.1, 0.92, 0.05, WHITE);
+  return b.g;
+}
+
+function iceBath(c: number) {
+  const b = new B();
+  b.cyl(0.45, 0.4, 0.8, 0, 0.4, 0, c, 28);
+  b.torus(0.45, 0.04, 0, 0.8, 0, L(c, 0.2)).rotation.x = Math.PI / 2;
+  b.cyl(0.42, 0.42, 0.02, 0, 0.72, 0, 0xbfe6ff, 28, { transparent: true, opacity: 0.85, roughness: 0.1 });
+  for (let i = 0; i < 5; i++) b.box(0.1, 0.08, 0.1, Math.sin(i * 2.1) * 0.25, 0.74, Math.cos(i * 2.1) * 0.25, WHITE, 0.02, { transparent: true, opacity: 0.9 });
+  return b.g;
+}
+
+function ballCage(c: number) {
+  const b = new B();
+  b.box(0.8, 0.05, 0.6, 0, 0.12, 0, c, 0.01);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl(0.015, 0.015, 0.8, sx * 0.38, 0.5, sz * 0.28, c, 6);
+  for (const y of [0.5, 0.88]) for (const sz of [-1, 1]) b.box(0.78, 0.02, 0.02, 0, y, sz * 0.28, c, 0.005);
+  for (let i = 0; i < 8; i++) b.sph(0.11, -0.25 + (i % 4) * 0.17, 0.26 + Math.floor(i / 4) * 0.2, (i % 2 ? 0.1 : -0.1), i === 5 ? YELLOW : WHITE);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl(0.04, 0.04, 0.04, sx * 0.36, 0.05, sz * 0.26, BLACK, 12).rotation.x = Math.PI / 2;
+  return b.g;
+}
+
+function drinksFridge(c: number) {
+  const b = new B();
+  b.box(0.7, 1.9, 0.6, 0, 0.95, 0, c, 0.03);
+  b.box(0.58, 1.5, 0.02, 0, 1.0, 0.3, 0xbfe6ff, 0.01, { transparent: true, opacity: 0.45, roughness: 0.1 });
+  const cols = [RED, SKY, YELLOW, GREEN, ORANGE];
+  for (let r = 0; r < 4; r++) {
+    b.box(0.6, 0.02, 0.5, 0, 0.35 + r * 0.38, 0, SILVER, 0.005);
+    for (let k = 0; k < 6; k++) b.cyl(0.035, 0.035, 0.24, -0.25 + k * 0.1, 0.48 + r * 0.38, 0.05, cols[(r + k) % cols.length], 10);
+  }
+  b.box(0.6, 0.18, 0.02, 0, 1.82, 0.31, WHITE, 0.01);
+  return b.g;
+}
+
+function trophyCase(c: number) {
+  const b = new B();
+  b.box(1.2, 0.5, 0.45, 0, 0.25, 0, c, 0.03);
+  b.box(1.2, 1.3, 0.45, 0, 1.15, 0, 0xbfe6ff, 0.01, { transparent: true, opacity: 0.25, roughness: 0.05 });
+  b.box(1.2, 0.08, 0.45, 0, 1.84, 0, c, 0.02);
+  const gold = { metalness: 0.6, roughness: 0.25 };
+  for (const [x, s] of [[-0.35, 0.8], [0, 1.15], [0.35, 0.8]] as const) {
+    b.cyl(0.07 * s, 0.09 * s, 0.06 * s, x, 0.53 + 0.03 * s, 0, 0xf2c14e, 16, gold);
+    b.cyl(0.02 * s, 0.02 * s, 0.2 * s, x, 0.56 + 0.16 * s, 0, 0xf2c14e, 10, gold);
+    b.cyl(0.13 * s, 0.05 * s, 0.22 * s, x, 0.56 + 0.37 * s, 0, 0xf2c14e, 20, gold);
+    for (const sx of [-1, 1]) b.torus(0.05 * s, 0.012 * s, x + sx * 0.14 * s, 0.56 + 0.4 * s, 0, 0xf2c14e, Math.PI * 2, gold).rotation.y = Math.PI / 2;
+  }
+  return b.g;
+}
+
+function soccerGoal(c: number) {
+  const b = new B();
+  const w = 3.0, h = 1.6, d = 1.0, r = 0.05;
+  for (const sx of [-1, 1]) b.cyl(r, r, h, sx * w / 2, h / 2, 0, c, 12);
+  b.cyl(r, r, w + 2 * r, 0, h, 0, c, 12).rotation.z = Math.PI / 2;
+  for (const sx of [-1, 1]) {
+    b.cyl(0.025, 0.025, Math.hypot(d, h), sx * w / 2, h / 2, -d / 2, SILVER, 8).rotation.x = Math.atan2(d, h);
+    b.cyl(0.025, 0.025, d, sx * w / 2, 0.02, -d / 2, SILVER, 8).rotation.x = Math.PI / 2;
+  }
+  const net = { transparent: true, opacity: 0.35, side: THREE.DoubleSide, roughness: 0.9 };
+  b.tex(w, Math.hypot(d, h), 0, h / 2, -d / 2, netDraw, net).rotation.x = Math.atan2(d, h);
+  for (const sx of [-1, 1]) {
+    const shape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(d, 0), new THREE.Vector2(0, h)]);
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0xffffff, ...net }));
+    m.rotation.y = Math.PI / 2;
+    m.position.set(sx * w / 2, 0, 0);
+    b.g.add(m);
+  }
+  return b.g;
+}
+
+function netDraw(g: CanvasRenderingContext2D, W: number, H: number) {
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 2;
+  for (let x = 0; x <= W; x += 10) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let y = 0; y <= H; y += 10) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+}
+
+const hexc = (c: number) => '#' + c.toString(16).padStart(6, '0');
+
 const I = (id: string, name: string, cat: string, placement: Placement, colors: number[], build: (c: number) => THREE.Group, flat = false): ItemDef =>
   ({ id, name, cat, placement, colors, build, flat });
 
@@ -1075,6 +1389,28 @@ export const ITEMS: ItemDef[] = [
   I('pool', 'Planschbecken', 'garten', 'floor', [SKY, PINK, YELLOW, MINT], pool),
   I('gartentisch', 'Gartentisch', 'garten', 'floor', [WHITE, MINT, YELLOW, WOOD], gardenTable),
   I('fahrrad', 'Fahrrad', 'garten', 'floor', [PINK, RED, SKY, MINT, VIOLET], bike),
+
+  I('sitzblock10', 'Sitzblock 10×10', 'tribuene', 'floor', [RED, BLUE, YELLOW, GREEN, WHITE, ORANGE, VIOLET], (c) => seatBlock(c, 10, 10)),
+  I('sitzblock5', 'Sitzblock 5×5', 'tribuene', 'floor', [RED, BLUE, YELLOW, GREEN, WHITE, ORANGE, VIOLET], (c) => seatBlock(c, 5, 5)),
+  I('sitzreihe', 'Sitzreihe (10)', 'tribuene', 'floor', [RED, BLUE, YELLOW, GREEN, WHITE, ORANGE, VIOLET], (c) => seatBlock(c, 10, 1)),
+  I('stadionsitz', 'Einzelsitz', 'tribuene', 'floor', [RED, BLUE, YELLOW, GREEN, WHITE, ORANGE, VIOLET], stadiumSeat),
+  I('anzeigetafel', 'Anzeigetafel', 'tribuene', 'wall', [BLACK, DARK, BLUE, RED], scoreboard),
+  I('fahne', 'Fanfahne', 'tribuene', 'wall', [RED, BLUE, YELLOW, GREEN, VIOLET], fanFlag),
+  I('imbiss', 'Imbissstand', 'tribuene', 'floor', [RED, YELLOW, SKY, GREEN], snackStand),
+  I('tvkamera', 'TV-Kamera', 'tribuene', 'floor', [WHITE, BLACK, SKY], tvCamera),
+  I('fussballtor', 'Fußballtor', 'tribuene', 'floor', [WHITE, YELLOW, RED], soccerGoal),
+
+  I('spind', 'Spinde', 'kabine', 'floor', [RED, BLUE, GREY, GREEN, YELLOW, WHITE], locker),
+  I('umkleidebank', 'Umkleidebank', 'kabine', 'floor', [WOOD, WHITE, RED, BLUE], changingBench),
+  I('taktiktafel', 'Taktiktafel', 'kabine', 'wall', [WHITE, BLACK, RED, BLUE], tacticsBoard),
+  I('massageliege', 'Massageliege', 'kabine', 'floor', [SKY, BLACK, RED, MINT], massageTable),
+  I('eistonne', 'Eistonne', 'kabine', 'floor', [SKY, RED, SILVER, GREEN], iceBath),
+  I('ballkorb', 'Ballwagen', 'kabine', 'floor', [SILVER, RED, BLUE, YELLOW], ballCage),
+  I('gruppendusche', 'Gruppendusche', 'kabine', 'floor', [SILVER, WHITE, SKY, MINT], groupShower),
+  I('urinal', 'Urinal', 'kabine', 'wall', [SKY, MINT, WHITE, YELLOW], urinal),
+  I('tischkicker', 'Tischkicker', 'kabine', 'floor', [WOOD, RED, BLUE, BLACK], foosball),
+  I('getraenke', 'Getränkekühler', 'kabine', 'floor', [RED, WHITE, BLACK, SKY], drinksFridge),
+  I('pokale', 'Pokalvitrine', 'kabine', 'floor', [DARKWOOD, WOOD, WHITE, BLACK], trophyCase),
 ];
 
 void SKIN; void TEAL; void LILAC; void CREAM;
@@ -1098,4 +1434,14 @@ export function localBox(obj: THREE.Object3D): LocalBox {
     y0: b.min.y - inv.y,
     y1: b.max.y - inv.y,
   };
+}
+
+/** Zerlegt die Bounding-Box L-förmiger Möbel in Rückenteil und Schenkel, sonst bleibt es eine Box */
+export function collisionParts(b: LocalBox, notch?: ItemDef['notch']): LocalBox[] {
+  if (!notch) return [b];
+  const hx = notch.x / 2, hz = notch.z / 2;
+  return [
+    { ...b, cz: b.cz - hz, hz: b.hz - hz },
+    { ...b, cx: b.cx + hx, hx: b.hx - hx, cz: b.cz + b.hz - hz, hz },
+  ];
 }
